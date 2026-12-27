@@ -29,8 +29,8 @@ export function TopBar({
             ProctorSheet
           </span>
 
-          <div className="flex items-center gap-3 shrink-0">
-            {user ? (
+          {user && (
+            <div className="flex items-center gap-3 shrink-0">
               <button
                 type="button"
                 onClick={onSignOut}
@@ -39,16 +39,8 @@ export function TopBar({
               >
                 Sign out
               </button>
-            ) : (
-              <button
-                type="button"
-                onClick={onSignIn}
-                className="px-4 py-2 text-xs font-medium text-white bg-neutral-950 hover:bg-neutral-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
-              >
-                Sign in
-              </button>
-            )}
-          </div>
+            </div>
+          )}
         </div>
       </header>
     );

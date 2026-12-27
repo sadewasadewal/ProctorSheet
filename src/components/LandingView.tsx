@@ -24,10 +24,14 @@ export function LandingView({ onJoinWithCode, onOpenInstructor }: LandingViewPro
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-16 items-stretch">
           <div className="lg:col-span-7 flex flex-col justify-center">
             <h1
-              className="text-4xl sm:text-5xl lg:text-6xl font-semibold tracking-tight text-neutral-950 leading-[1.08] mb-6"
+              className="animate-headline-focus text-4xl sm:text-5xl lg:text-6xl font-semibold tracking-tight text-neutral-950 leading-[1.12] mb-6"
               style={{ textWrap: 'balance' }}
             >
-              Focused, fair online examinations.
+              Focused, fair{' '}
+              <span className="font-script font-normal tracking-normal text-[1.28em] leading-none inline-block px-0.5 align-baseline">
+                online
+              </span>{' '}
+              examinations.
             </h1>
             <p className="text-base sm:text-lg text-neutral-600 leading-relaxed max-w-xl mb-10">
               Built for classrooms of 15 to 20 students and beyond. Share a join link or room code,

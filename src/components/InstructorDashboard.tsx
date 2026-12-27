@@ -1,9 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import type { User } from 'firebase/auth';
-import { ArrowRight, Check, Copy, KeyRound, Lock, Plus, X } from 'lucide-react';
+import { ArrowRight, Check, Copy, KeyRound, Lock, Plus, RefreshCw, X } from 'lucide-react';
 import {
   createExam,
+  ensureInstructorStartCode,
   listInstructorExams,
+  regenerateInstructorStartCode,
   setInstructorPassword,
   verifyInstructorPassword,
 } from '../services/examService';
@@ -43,16 +45,27 @@ export function InstructorDashboard({
   const [passwordSaved, setPasswordSaved] = useState(false);
   const [savingPassword, setSavingPassword] = useState(false);
 
+  const [startCode, setStartCode] = useState('');
+  const [copiedStartCode, setCopiedStartCode] = useState(false);
+  const [regeneratingStartCode, setRegeneratingStartCode] = useState(false);
+
   useEffect(() => {
     if (!user) {
       setExams([]);
+      setStartCode('');
       return;
     }
     let cancelled = false;
     setLoading(true);
-    listInstructorExams(user.uid)
-      .then((list) => {
-        if (!cancelled) setExams(list);
+    Promise.all([
+      listInstructorExams(user.uid),
+      ensureInstructorStartCode(user.uid).catch(() => ''),
+    ])
+      .then(([list, code]) => {
+        if (!cancelled) {
+          setExams(list);
+          if (code) setStartCode(code);
+        }
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -61,6 +74,28 @@ export function InstructorDashboard({
       cancelled = true;
     };
   }, [user]);
+
+  const handleCopyStartCode = async () => {
+    if (!startCode) return;
+    try {
+      await navigator.clipboard.writeText(startCode);
+      setCopiedStartCode(true);
+      window.setTimeout(() => setCopiedStartCode(false), 1800);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleRegenerateStartCode = async () => {
+    if (!user) return;
+    setRegeneratingStartCode(true);
+    try {
+      const next = await regenerateInstructorStartCode(user.uid, startCode || undefined);
+      setStartCode(next);
+    } finally {
+      setRegeneratingStartCode(false);
+    }
+  };
 
   const handleCreate = async (e: FormEvent) => {
     e.preventDefault();
@@ -203,6 +238,44 @@ export function InstructorDashboard({
           </button>
         </div>
       </div>
+
+      {/* Shared Instructor Exam Start Code */}
+      {startCode && (
+        <section className="border border-neutral-200 rounded-xl bg-neutral-50 p-6 mb-8 flex flex-col sm:flex-row sm:items-center justify-between gap-5">
+          <div>
+            <p className="text-xs font-medium text-neutral-700 mb-1">
+              Shared Exam Start Code (same for every exam)
+            </p>
+            <p className="text-xs text-neutral-500 max-w-lg">
+              After students enter their name and details, they wait on the Start Code screen.
+              Announce this code when everyone is ready to begin together.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <span className="px-4 py-2 font-mono text-lg font-semibold tracking-[0.22em] bg-white border border-neutral-300 rounded-lg text-neutral-950 tabular-nums">
+              {startCode}
+            </span>
+            <button
+              type="button"
+              onClick={() => void handleCopyStartCode()}
+              className="px-3.5 py-2.5 text-xs font-medium bg-neutral-950 text-white hover:bg-neutral-800 rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+            >
+              {copiedStartCode ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+              {copiedStartCode ? 'Copied' : 'Copy'}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleRegenerateStartCode()}
+              disabled={regeneratingStartCode}
+              className="px-3.5 py-2.5 text-xs font-medium border border-neutral-300 bg-white text-neutral-900 hover:border-neutral-950 disabled:opacity-50 rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+              title="Generate a new shared start code"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${regeneratingStartCode ? 'animate-spin' : ''}`} />
+              Regenerate
+            </button>
+          </div>
+        </section>
+      )}
 
       {loading ? (
         <div className="py-16 text-center text-sm text-neutral-500">Loading your exam rooms...</div>

@@ -86,6 +86,7 @@ export function ExamRunner({
 
   const [showSubmitModal, setShowSubmitModal] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState('');
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
 
   const submittedRef = useRef(false);
@@ -95,6 +96,8 @@ export function ExamRunner({
   const violationLogRef = useRef(violationLog);
   const lastViolationAtRef = useRef(0);
   const dirtyRef = useRef(false);
+  const saveTimerRef = useRef<number | null>(null);
+  const blurTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     answersRef.current = answers;
@@ -121,8 +124,19 @@ export function ExamRunner({
       if (submittedRef.current) return;
       submittedRef.current = true;
       setSubmitting(true);
+      setSubmitError('');
       setActiveWarning(null);
-      setShowSubmitModal(false);
+
+      // Cancel any pending debounced auto-save so it cannot race after terminal submission
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      if (blurTimerRef.current !== null) {
+        window.clearTimeout(blurTimerRef.current);
+        blurTimerRef.current = null;
+      }
+      dirtyRef.current = false;
 
       const finalAnswers = answersRef.current;
       const finalFlags = flaggedRef.current;
@@ -130,18 +144,38 @@ export function ExamRunner({
       const finalLog = violationLogRef.current;
 
       if (!preview) {
-        try {
-          await submitStudentAttempt(exam.id, initialAttempt.studentUid, {
-            answers: finalAnswers,
-            flaggedQuestionIds: finalFlags,
-            violationCount: finalViolations,
-            violationLog: finalLog,
-            status,
-          });
-        } catch {
-          // If network hiccup occurs, still show receipt cleanly and let user retry refresh
+        const payload = {
+          answers: finalAnswers,
+          flaggedQuestionIds: finalFlags,
+          violationCount: finalViolations,
+          violationLog: finalLog,
+          status,
+        };
+        let saved = false;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            await submitStudentAttempt(exam.id, initialAttempt.studentUid, payload);
+            saved = true;
+            break;
+          } catch {
+            // brief pause before retry
+            if (attempt === 0) {
+              await new Promise((r) => window.setTimeout(r, 400));
+            }
+          }
+        }
+        if (!saved && status === 'submitted') {
+          submittedRef.current = false;
+          setSubmitting(false);
+          setShowSubmitModal(true);
+          setSubmitError(
+            'Could not save your submission due to a connection issue. Please check your internet and click Confirm Submit again.',
+          );
+          return;
         }
       }
+
+      setShowSubmitModal(false);
 
       if (document.fullscreenElement && document.exitFullscreen) {
         try {
@@ -185,7 +219,11 @@ export function ExamRunner({
   useEffect(() => {
     if (preview || !dirtyRef.current || submittedRef.current) return;
     setSaveState('saving');
-    const timer = window.setTimeout(async () => {
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+    }
+    saveTimerRef.current = window.setTimeout(async () => {
+      saveTimerRef.current = null;
       if (submittedRef.current) return;
       try {
         await saveAttemptProgress(
@@ -200,7 +238,12 @@ export function ExamRunner({
         setSaveState('idle');
       }
     }, 1200);
-    return () => window.clearTimeout(timer);
+    return () => {
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+    };
   }, [answers, flagged, exam.id, initialAttempt.studentUid, preview]);
 
   // Strict Anti-Cheating Engine: Tab switch, window blur, fullscreen exit, copy/paste/keys
@@ -248,7 +291,11 @@ export function ExamRunner({
 
     const handleWindowBlur = () => {
       // Wait briefly so fullscreen transitions don't misfire
-      window.setTimeout(() => {
+      if (blurTimerRef.current !== null) {
+        window.clearTimeout(blurTimerRef.current);
+      }
+      blurTimerRef.current = window.setTimeout(() => {
+        blurTimerRef.current = null;
         if (!document.hasFocus() && !submittedRef.current) {
           registerViolation('Browser window lost focus');
         }
@@ -284,8 +331,8 @@ export function ExamRunner({
         return;
       }
 
-      // Skip navigation shortcuts if modal open or typing inside input
-      if (showSubmitModal || activeWarning) return;
+      // Skip navigation shortcuts if modal open, Alt pressed, no questions, or typing inside input
+      if (showSubmitModal || activeWarning || e.altKey || totalQuestions === 0) return;
       const target = e.target as HTMLElement | null;
       if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
 
@@ -334,6 +381,10 @@ export function ExamRunner({
     window.addEventListener('beforeunload', handleBeforeUnload);
 
     return () => {
+      if (blurTimerRef.current !== null) {
+        window.clearTimeout(blurTimerRef.current);
+        blurTimerRef.current = null;
+      }
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('blur', handleWindowBlur);
       document.removeEventListener('fullscreenchange', handleFullscreenChange);
@@ -628,7 +679,7 @@ export function ExamRunner({
               </p>
             </>
           ) : (
-            <div className="py-16 text-center border border-neutral-200">
+            <div className="py-16 text-center border border-neutral-200 rounded-xl">
               <p className="text-sm text-neutral-600">This exam has no questions.</p>
             </div>
           )}
@@ -732,8 +783,11 @@ export function ExamRunner({
           <button
             type="button"
             disabled={submitting}
-            onClick={() => setShowSubmitModal(true)}
-            className="w-full py-2.5 px-4 text-sm font-medium bg-neutral-950 text-white hover:bg-neutral-800 disabled:bg-neutral-400 rounded-lg transition-colors whitespace-nowrap"
+            onClick={() => {
+              setSubmitError('');
+              setShowSubmitModal(true);
+            }}
+            className="w-full py-2.5 px-4 text-sm font-medium bg-red-600 text-white hover:bg-red-700 disabled:bg-red-300 rounded-lg transition-colors whitespace-nowrap"
           >
             Submit Paper
           </button>
@@ -792,10 +846,19 @@ export function ExamRunner({
               </p>
             )}
 
+            {submitError && (
+              <p className="text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mb-4">
+                {submitError}
+              </p>
+            )}
+
             <div className="flex items-center justify-end gap-3">
               <button
                 type="button"
-                onClick={() => setShowSubmitModal(false)}
+                onClick={() => {
+                  setSubmitError('');
+                  setShowSubmitModal(false);
+                }}
                 className="px-4 py-2 text-sm font-medium border border-neutral-300 text-neutral-950 hover:border-neutral-950 rounded-lg transition-colors whitespace-nowrap"
               >
                 Keep Working
@@ -804,7 +867,7 @@ export function ExamRunner({
                 type="button"
                 disabled={submitting}
                 onClick={() => void finalizeExam('submitted')}
-                className="px-5 py-2 text-sm font-medium bg-neutral-950 text-white hover:bg-neutral-800 disabled:bg-neutral-400 rounded-lg transition-colors whitespace-nowrap"
+                className="px-5 py-2 text-sm font-medium bg-red-600 text-white hover:bg-red-700 disabled:bg-red-300 rounded-lg transition-colors whitespace-nowrap"
               >
                 {submitting ? 'Submitting...' : 'Confirm Submit'}
               </button>

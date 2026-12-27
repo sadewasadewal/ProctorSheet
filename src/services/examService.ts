@@ -25,6 +25,7 @@ import {
   type QuestionDoc,
   type RoomCodeDoc,
   type RoomSlugDoc,
+  type StartCodeDoc,
 } from '../types';
 import {
   computeAttemptScore,
@@ -186,11 +187,20 @@ export async function getInstructorConfig(userId: string): Promise<InstructorCon
   }
 }
 
+async function allocateUniqueStartCode(): Promise<string> {
+  for (let i = 0; i < 10; i++) {
+    const candidate = generateJoinCode(4);
+    const snap = await getDoc(doc(db, 'startCodes', candidate));
+    if (!snap.exists()) return candidate;
+  }
+  return generateJoinCode(5);
+}
+
 export async function setInstructorPassword(
   userId: string,
   newPassword: string,
   isUpdate: boolean,
-): Promise<void> {
+): Promise<string | undefined> {
   const path = `instructorConfig/${userId}`;
   try {
     const salt = generateSalt();
@@ -202,18 +212,92 @@ export async function setInstructorPassword(
         salt,
         updatedAt: serverTimestamp(),
       });
+      await batch.commit();
+      return undefined;
     } else {
+      const startCode = await allocateUniqueStartCode();
       batch.set(doc(db, 'instructorConfig', userId), {
         ownerId: userId,
         passwordHash,
         salt,
+        startCode,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+      batch.set(doc(db, 'startCodes', startCode), {
+        ownerId: userId,
+        createdAt: serverTimestamp(),
+      });
+      await batch.commit();
+      return startCode;
     }
-    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, isUpdate ? OperationType.UPDATE : OperationType.CREATE, path);
+  }
+}
+
+export async function ensureInstructorStartCode(userId: string): Promise<string> {
+  const path = `instructorConfig/${userId}`;
+  try {
+    const cfg = await getInstructorConfig(userId);
+    if (cfg?.startCode) return cfg.startCode;
+    const startCode = await allocateUniqueStartCode();
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'instructorConfig', userId), {
+      startCode,
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'startCodes', startCode), {
+      ownerId: userId,
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
+    return startCode;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function regenerateInstructorStartCode(
+  userId: string,
+  oldStartCode?: string,
+): Promise<string> {
+  const path = `instructorConfig/${userId}`;
+  try {
+    const nextCode = await allocateUniqueStartCode();
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'instructorConfig', userId), {
+      startCode: nextCode,
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'startCodes', nextCode), {
+      ownerId: userId,
+      createdAt: serverTimestamp(),
+    });
+    if (oldStartCode && oldStartCode !== nextCode) {
+      batch.delete(doc(db, 'startCodes', oldStartCode));
+    }
+    await batch.commit();
+    return nextCode;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function verifyStartCodeForExam(
+  rawCode: string,
+  examOwnerId: string,
+): Promise<boolean> {
+  const clean = normalizeJoinCode(rawCode);
+  if (clean.length < 4) return false;
+  const path = `startCodes/${clean}`;
+  try {
+    const snap = await getDoc(doc(db, 'startCodes', clean));
+    if (!snap.exists()) return false;
+    const data = snap.data() as StartCodeDoc;
+    return data.ownerId === examOwnerId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
   }
 }
 

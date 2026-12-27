@@ -22,13 +22,26 @@ function getInitialView(): AppView {
       return { name: 'join', prefillSlug: cleanSlug, standalone: true };
     }
   }
-  const joinParam = params.get('join');
-  if (joinParam) {
-    const clean = normalizeJoinCode(joinParam);
+  if (params.has('join')) {
+    const rawJoin = params.get('join') ?? '';
+    const clean = normalizeJoinCode(rawJoin);
     if (clean.length >= 4) {
       return { name: 'join', prefillCode: clean, standalone: true };
     }
+    return { name: 'join', standalone: true };
   }
+
+  const rawPath = window.location.pathname.replace(/^\/+|\/+$/g, '');
+  if (rawPath === 'join') {
+    return { name: 'join', standalone: true };
+  }
+  if (rawPath && !rawPath.includes('.') && !rawPath.includes('/')) {
+    const cleanSlug = normalizeSlug(rawPath);
+    if (isValidSlugFormat(cleanSlug)) {
+      return { name: 'join', prefillSlug: cleanSlug, standalone: true };
+    }
+  }
+
   return { name: 'landing' };
 }
 
@@ -187,7 +200,6 @@ export default function App() {
               prefillCode={view.prefillCode}
               prefillSlug={view.prefillSlug}
               standalone={view.standalone}
-              onRequireSignIn={handleRequireSignIn}
               onBackHome={() => setView({ name: 'landing' })}
               onStartExam={(exam, questions, attempt) =>
                 setView({

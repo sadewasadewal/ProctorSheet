@@ -44,6 +44,7 @@ export function QuestionsTab({ exam, questions, answerKeys, onRefresh }: Questio
   const [editing, setEditing] = useState<EditableQuestionDraft | null>(null);
   const [saving, setSaving] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [reordering, setReordering] = useState(false);
   const [loadingSample, setLoadingSample] = useState(false);
   const [formError, setFormError] = useState('');
 
@@ -128,21 +129,32 @@ export function QuestionsTab({ exam, questions, answerKeys, onRefresh }: Questio
   };
 
   const handleMove = async (index: number, delta: -1 | 1) => {
+    if (reordering) return;
     const target = index + delta;
     if (target < 0 || target >= questions.length) return;
     const copy = [...questions];
     const tmp = copy[index];
     copy[index] = copy[target];
     copy[target] = tmp;
-    await reorderQuestions(exam.id, copy);
-    await onRefresh();
+    setReordering(true);
+    try {
+      await reorderQuestions(exam.id, copy);
+      await onRefresh();
+    } finally {
+      setReordering(false);
+    }
   };
 
   const handleShuffleMasterOrder = async () => {
-    if (questions.length < 2) return;
-    const shuffled = seededShuffle(questions, `${Date.now()}`);
-    await reorderQuestions(exam.id, shuffled);
-    await onRefresh();
+    if (reordering || questions.length < 2) return;
+    setReordering(true);
+    try {
+      const shuffled = seededShuffle(questions, `${Date.now()}`);
+      await reorderQuestions(exam.id, shuffled);
+      await onRefresh();
+    } finally {
+      setReordering(false);
+    }
   };
 
   const handleLoadSample = async () => {
@@ -167,11 +179,12 @@ export function QuestionsTab({ exam, questions, answerKeys, onRefresh }: Questio
           {questions.length >= 2 && (
             <button
               type="button"
+              disabled={reordering}
               onClick={() => void handleShuffleMasterOrder()}
-              className="px-3.5 py-2 text-xs font-medium border border-neutral-300 text-neutral-900 hover:border-neutral-950 rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+              className="px-3.5 py-2 text-xs font-medium border border-neutral-300 text-neutral-900 hover:border-neutral-950 disabled:opacity-40 rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
             >
               <Shuffle className="w-3.5 h-3.5" />
-              Shuffle Order
+              {reordering ? 'Reordering...' : 'Shuffle Order'}
             </button>
           )}
           <button
@@ -416,7 +429,7 @@ export function QuestionsTab({ exam, questions, answerKeys, onRefresh }: Questio
                   <div className="flex items-center gap-1 shrink-0">
                     <button
                       type="button"
-                      disabled={index === 0}
+                      disabled={reordering || index === 0}
                       onClick={() => void handleMove(index, -1)}
                       className="p-2 rounded-lg text-neutral-500 hover:text-neutral-950 hover:bg-neutral-100 disabled:opacity-30 transition-colors"
                       aria-label="Move question up"
@@ -425,7 +438,7 @@ export function QuestionsTab({ exam, questions, answerKeys, onRefresh }: Questio
                     </button>
                     <button
                       type="button"
-                      disabled={index === questions.length - 1}
+                      disabled={reordering || index === questions.length - 1}
                       onClick={() => void handleMove(index, 1)}
                       className="p-2 rounded-lg text-neutral-500 hover:text-neutral-950 hover:bg-neutral-100 disabled:opacity-30 transition-colors"
                       aria-label="Move question down"

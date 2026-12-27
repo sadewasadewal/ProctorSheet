@@ -29,6 +29,8 @@ export function InstructorGate({
   const [confirmPassword, setConfirmPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [issuedStartCode, setIssuedStartCode] = useState<string | null>(null);
+  const [copiedCode, setCopiedCode] = useState(false);
 
   useEffect(() => {
     if (unlocked) {
@@ -62,6 +64,59 @@ export function InstructorGate({
     return (
       <main className="max-w-md mx-auto px-6 py-24 text-center text-sm text-neutral-500">
         Verifying instructor access...
+      </main>
+    );
+  }
+
+  if (issuedStartCode) {
+    const handleCopy = async () => {
+      try {
+        await navigator.clipboard.writeText(issuedStartCode);
+        setCopiedCode(true);
+        window.setTimeout(() => setCopiedCode(false), 1800);
+      } catch {
+        // ignore
+      }
+    };
+
+    return (
+      <main className="max-w-md mx-auto px-6 py-16 lg:py-24">
+        <div className="border border-neutral-200 bg-white p-8 rounded-xl">
+          <div className="w-10 h-10 rounded-lg bg-neutral-100 border border-neutral-200 flex items-center justify-center text-neutral-950 mb-5">
+            <ShieldCheck className="w-5 h-5" />
+          </div>
+          <h1 className="text-xl font-semibold tracking-tight text-neutral-950 mb-1.5">
+            Your Shared Exam Start Code
+          </h1>
+          <p className="text-sm text-neutral-600 leading-relaxed mb-6">
+            This code stays the same for every exam you create. Announce it only after all
+            candidates have entered their details and are waiting to begin.
+          </p>
+
+          <div className="border border-neutral-300 rounded-lg bg-neutral-50 px-4 py-4 mb-6 flex items-center justify-between gap-3">
+            <span className="font-mono text-2xl font-semibold tracking-[0.25em] text-neutral-950 tabular-nums">
+              {issuedStartCode}
+            </span>
+            <button
+              type="button"
+              onClick={() => void handleCopy()}
+              className="px-3.5 py-2 text-xs font-medium border border-neutral-300 bg-white text-neutral-950 hover:border-neutral-950 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            >
+              {copiedCode ? 'Copied' : 'Copy'}
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setIssuedStartCode(null);
+              onUnlock();
+            }}
+            className="w-full py-2.5 px-4 text-sm font-medium bg-neutral-950 text-white hover:bg-neutral-800 rounded-lg transition-colors whitespace-nowrap"
+          >
+            Continue to Instructor Dashboard
+          </button>
+        </div>
       </main>
     );
   }
@@ -100,10 +155,14 @@ export function InstructorGate({
       }
       setSubmitting(true);
       try {
-        await setInstructorPassword(user.uid, password, false);
+        const startCode = await setInstructorPassword(user.uid, password, false);
         setPassword('');
         setConfirmPassword('');
-        onUnlock();
+        if (startCode) {
+          setIssuedStartCode(startCode);
+        } else {
+          onUnlock();
+        }
       } catch {
         setError('Could not save your password. Please try again.');
       } finally {

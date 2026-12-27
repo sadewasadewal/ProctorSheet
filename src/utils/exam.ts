@@ -23,6 +23,25 @@ export function generateId(prefix = 'id', length = 16): string {
   return `${prefix}_${out}`;
 }
 
+export function getOrCreateGuestStudentId(examId: string): string {
+  const key = `proctorsheet_tab_student_uid_${examId}`;
+  try {
+    const existing = sessionStorage.getItem(key);
+    if (existing && /^stu_[a-zA-Z0-9]{12,32}$/.test(existing)) {
+      return existing;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  const created = generateId('stu', 18);
+  try {
+    sessionStorage.setItem(key, created);
+  } catch {
+    // ignore storage errors
+  }
+  return created;
+}
+
 export function normalizeJoinCode(raw: string): string {
   return raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
 }
@@ -82,6 +101,7 @@ export function formatClockTime(date: Date = new Date()): string {
 
 export function buildJoinLink(joinCode: string): string {
   const url = new URL(window.location.href);
+  url.pathname = '/';
   url.search = '';
   url.hash = '';
   url.searchParams.set('join', normalizeJoinCode(joinCode));
@@ -104,10 +124,20 @@ export function isValidSlugFormat(slug: string): boolean {
 
 export function buildRoomSlugLink(slug: string): string {
   const url = new URL(window.location.href);
+  url.pathname = '/';
   url.search = '';
   url.hash = '';
   url.searchParams.set('room', normalizeSlug(slug));
   return url.toString();
+}
+
+export function buildJoinPortalLink(): string {
+  const url = new URL(window.location.href);
+  url.pathname = '/';
+  url.search = '';
+  url.hash = '';
+  url.searchParams.set('join', '');
+  return url.toString().replace(/=$/, '');
 }
 
 export function generateSalt(): string {
@@ -179,7 +209,10 @@ export function exportAttemptsToCsv(
   ];
 
   const escapeCsv = (val: unknown): string => {
-    const str = String(val ?? '');
+    let str = String(val ?? '');
+    if (/^[=+\-@\t\r]/.test(str)) {
+      str = `'${str}`;
+    }
     if (str.includes(',') || str.includes('"') || str.includes('\n')) {
       return `"${str.replace(/"/g, '""')}"`;
     }

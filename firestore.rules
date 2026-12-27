@@ -20,6 +20,10 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isGuestStudentId(id) {
+      return id is string && id.size() >= 16 && id.size() <= 36 && id.matches('^stu_[a-zA-Z0-9]+$');
+    }
+
     function isValidJoinCode(code) {
       return code is string && code.size() >= 4 && code.size() <= 12 && code.matches('^[A-Z0-9]+$');
     }
@@ -51,12 +55,20 @@ service cloud.firestore {
     // --- Validation Blueprints ---
     function isValidInstructorConfig(data) {
       return data.keys().hasAll(['ownerId', 'passwordHash', 'salt', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'passwordHash', 'salt', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'passwordHash', 'salt', 'startCode', 'createdAt', 'updatedAt'])
         && isValidId(data.ownerId)
         && data.passwordHash is string && data.passwordHash.size() == 64 && data.passwordHash.matches('^[a-f0-9]+$')
         && data.salt is string && data.salt.size() == 32 && data.salt.matches('^[a-f0-9]+$')
+        && (!('startCode' in data) || isValidJoinCode(data.startCode))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidStartCode(data) {
+      return data.keys().hasAll(['ownerId', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'createdAt'])
+        && isValidId(data.ownerId)
+        && data.createdAt is timestamp;
     }
 
     function isValidRoomSlug(data) {
@@ -193,13 +205,28 @@ service cloud.firestore {
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['passwordHash', 'salt', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['passwordHash', 'salt', 'startCode', 'updatedAt']);
       allow delete: if false;
+    }
+
+    // --- Collection: startCodes (shared instructor code announced to waiting students) ---
+    match /startCodes/{startCode} {
+      allow get: if isValidJoinCode(startCode);
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidJoinCode(startCode)
+        && isValidStartCode(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isVerified()
+        && isValidJoinCode(startCode)
+        && existing().ownerId == request.auth.uid;
     }
 
     // --- Collection: roomSlugs (simple human-readable room name lookup only, no list enumeration) ---
     match /roomSlugs/{slug} {
-      allow get: if isSignedIn() && isValidSlug(slug);
+      allow get: if isValidSlug(slug);
       allow list: if false;
       allow create: if isVerified()
         && isValidSlug(slug)
@@ -223,7 +250,7 @@ service cloud.firestore {
 
     // --- Collection: roomCodes (exact lookup only, no list enumeration) ---
     match /roomCodes/{joinCode} {
-      allow get: if isSignedIn() && isValidJoinCode(joinCode);
+      allow get: if isValidJoinCode(joinCode);
       allow list: if false;
       allow create: if isVerified()
         && isValidJoinCode(joinCode)
@@ -247,10 +274,10 @@ service cloud.firestore {
 
     // --- Collection: exams ---
     match /exams/{examId} {
-      allow get: if isSignedIn() && isValidId(examId) && (
-        existing().ownerId == request.auth.uid
-        || existing().status == 'open'
+      allow get: if isValidId(examId) && (
+        existing().status == 'open'
         || existing().status == 'closed'
+        || (isSignedIn() && existing().ownerId == request.auth.uid)
       );
       allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
       allow create: if isVerified()
@@ -278,13 +305,13 @@ service cloud.firestore {
 
       // --- Subcollection: questions (no correct answers) ---
       match /questions/{questionId} {
-        allow get: if isSignedIn() && isValidId(examId) && isValidId(questionId) && (
-          existing().ownerId == request.auth.uid
-          || (examExists(examId) && (examDoc(examId).status == 'open' || (examDoc(examId).status == 'closed' && examDoc(examId).resultsPublished == true)))
+        allow get: if isValidId(examId) && isValidId(questionId) && (
+          (examExists(examId) && (examDoc(examId).status == 'open' || (examDoc(examId).status == 'closed' && examDoc(examId).resultsPublished == true)))
+          || (isSignedIn() && existing().ownerId == request.auth.uid)
         );
-        allow list: if isSignedIn() && (
-          resource.data.ownerId == request.auth.uid
-          || (examExists(examId) && (examDoc(examId).status == 'open' || (examDoc(examId).status == 'closed' && examDoc(examId).resultsPublished == true)))
+        allow list: if (
+          (examExists(examId) && (examDoc(examId).status == 'open' || (examDoc(examId).status == 'closed' && examDoc(examId).resultsPublished == true)))
+          || (isSignedIn() && resource.data.ownerId == request.auth.uid)
         );
         allow create: if isVerified()
           && isValidId(examId)
@@ -340,21 +367,22 @@ service cloud.firestore {
           && existing().ownerId == request.auth.uid;
       }
 
-      // --- Subcollection: attempts (one per studentUid) ---
+      // --- Subcollection: attempts (one per studentUid or guest capability ID) ---
       match /attempts/{studentUid} {
-        allow get: if isSignedIn()
-          && isValidId(examId)
+        allow get: if isValidId(examId)
           && isValidId(studentUid)
-          && (studentUid == request.auth.uid || (resource != null && existing().ownerId == request.auth.uid));
+          && (
+            isGuestStudentId(studentUid)
+            || (isSignedIn() && (studentUid == request.auth.uid || (resource != null && existing().ownerId == request.auth.uid)))
+          );
         allow list: if isSignedIn()
           && resource.data.ownerId == request.auth.uid;
-        allow create: if isVerified()
-          && isValidId(examId)
+        allow create: if isValidId(examId)
           && isValidId(studentUid)
-          && studentUid == request.auth.uid
+          && (isGuestStudentId(studentUid) || (isVerified() && studentUid == request.auth.uid))
           && isValidAttempt(incoming())
           && incoming().examId == examId
-          && incoming().studentUid == request.auth.uid
+          && incoming().studentUid == studentUid
           && incoming().status == 'in_progress'
           && incoming().violationCount == 0
           && incoming().startedAt == request.time
@@ -365,8 +393,7 @@ service cloud.firestore {
           && examExists(examId)
           && examDoc(examId).status == 'open'
           && incoming().ownerId == examDoc(examId).ownerId;
-        allow update: if isVerified()
-          && isValidId(examId)
+        allow update: if isValidId(examId)
           && isValidId(studentUid)
           && isValidAttempt(incoming())
           && incoming().examId == existing().examId
@@ -377,14 +404,15 @@ service cloud.firestore {
           && (
             // Tier 1: Instructor grading action
             (
-              existing().ownerId == request.auth.uid
+              isVerified()
+              && existing().ownerId == request.auth.uid
               && incoming().gradedAt == request.time
               && incoming().diff(existing()).affectedKeys().hasOnly(['score', 'maxScore', 'gradedAt'])
             )
             ||
             // Tier 2: Student active attempt actions (locked once submitted)
             (
-              existing().studentUid == request.auth.uid
+              (isGuestStudentId(existing().studentUid) || (isVerified() && existing().studentUid == request.auth.uid))
               && existing().status == 'in_progress'
               && incoming().lastActiveAt == request.time
               && incoming().violationCount >= existing().violationCount

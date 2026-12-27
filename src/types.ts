@@ -49,10 +49,16 @@ export interface RoomSlugDoc {
   createdAt?: Timestamp;
 }
 
+export interface StartCodeDoc {
+  ownerId: string;
+  createdAt?: Timestamp;
+}
+
 export interface InstructorConfigDoc {
   ownerId: string;
   passwordHash: string;
   salt: string;
+  startCode?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }

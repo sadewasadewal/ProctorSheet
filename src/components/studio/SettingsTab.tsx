@@ -7,7 +7,7 @@ import {
   updateExamSettings,
 } from '../../services/examService';
 import { LIMITS, type ExamDoc, type ExamStatus } from '../../types';
-import { buildJoinLink, buildRoomSlugLink, normalizeSlug } from '../../utils/exam';
+import { buildJoinLink, buildJoinPortalLink, buildRoomSlugLink, normalizeSlug } from '../../utils/exam';
 
 interface SettingsTabProps {
   exam: ExamDoc;
@@ -39,11 +39,13 @@ export function SettingsTab({ exam, onRefresh, onDeleted }: SettingsTabProps) {
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [copiedPortalLink, setCopiedPortalLink] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
   const [regenerating, setRegenerating] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
+  const joinPortalLink = buildJoinPortalLink();
   const joinLink = buildJoinLink(exam.joinCode);
   const simpleLink = exam.roomSlug ? buildRoomSlugLink(exam.roomSlug) : '';
 
@@ -112,12 +114,15 @@ export function SettingsTab({ exam, onRefresh, onDeleted }: SettingsTabProps) {
     }
   };
 
-  const copyText = async (value: string, kind: 'link' | 'code' | 'slug') => {
+  const copyText = async (value: string, kind: 'link' | 'code' | 'slug' | 'portal') => {
     try {
       await navigator.clipboard.writeText(value);
       if (kind === 'link') {
         setCopiedLink(true);
         window.setTimeout(() => setCopiedLink(false), 1800);
+      } else if (kind === 'portal') {
+        setCopiedPortalLink(true);
+        window.setTimeout(() => setCopiedPortalLink(false), 1800);
       } else if (kind === 'slug') {
         setCopiedSlugLink(true);
         window.setTimeout(() => setCopiedSlugLink(false), 1800);
@@ -137,7 +142,34 @@ export function SettingsTab({ exam, onRefresh, onDeleted }: SettingsTabProps) {
         <div>
           <h3 className="text-base font-semibold text-neutral-950">Student Access Links</h3>
           <p className="text-xs text-neutral-600 mt-1">
-            Both links open the standalone Join Exam page directly so candidates never see the main dashboard or Instructor tab.
+            All student links open the standalone Join Exam page directly with no access to the main dashboard or Instructor tab.
+          </p>
+        </div>
+
+        {/* Generic Simple Join Page Link */}
+        <div className="space-y-2 pb-5 border-b border-neutral-200">
+          <label htmlFor="portal-link-input" className="block text-xs font-medium text-neutral-700">
+            Simple Join Page Link (Students type Room Code)
+          </label>
+          <div className="flex">
+            <input
+              id="portal-link-input"
+              type="text"
+              readOnly
+              value={joinPortalLink}
+              className="flex-1 min-w-0 px-3 py-2 text-xs font-mono border border-neutral-300 rounded-l-lg bg-white text-neutral-900"
+            />
+            <button
+              type="button"
+              onClick={() => void copyText(joinPortalLink, 'portal')}
+              className="px-4 py-2 text-xs font-medium bg-neutral-950 text-white hover:bg-neutral-800 rounded-r-lg inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            >
+              {copiedPortalLink ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+              {copiedPortalLink ? 'Copied' : 'Copy'}
+            </button>
+          </div>
+          <p className="text-xs text-neutral-500">
+            Share this short link and announce the 6-character room code below so students enter the code and join directly.
           </p>
         </div>
 
@@ -166,7 +198,7 @@ export function SettingsTab({ exam, onRefresh, onDeleted }: SettingsTabProps) {
             </button>
           </div>
           <p className="text-xs text-neutral-500">
-            Use 3–40 lowercase letters, numbers, or hyphens. Clear and save to remove it.
+            Use 3–40 lowercase letters, numbers, or hyphens. Students opening this link still must enter the matching room code to join. Clear and save to remove it.
           </p>
           {slugError && <p className="text-xs font-medium text-neutral-950">{slugError}</p>}
           {slugMessage && <p className="text-xs font-medium text-neutral-700">{slugMessage}</p>}
@@ -194,7 +226,7 @@ export function SettingsTab({ exam, onRefresh, onDeleted }: SettingsTabProps) {
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div className="sm:col-span-2">
             <label className="block text-xs font-medium text-neutral-700 mb-1.5">
-              Direct Join Link (by Code)
+              Direct Join Link (Code pre-filled)
             </label>
             <div className="flex">
               <input
