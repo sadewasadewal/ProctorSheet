@@ -1,0 +1,408 @@
+{
+  "entities": {
+    "RoomCode": {
+      "title": "RoomCode",
+      "description": "Maps a 6-character uppercase join code to an exam room ID for exact lookup.",
+      "type": "object",
+      "properties": {
+        "examId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "isOpen": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["examId", "ownerId", "title", "isOpen", "createdAt"]
+    },
+    "Exam": {
+      "title": "Exam",
+      "description": "Public-safe exam metadata and configuration (no answer keys).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "joinCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 12,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "roomSlug": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40,
+          "pattern": "^[a-z0-9\\-]*$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 600
+        },
+        "durationMinutes": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["draft", "open", "closed"]
+        },
+        "shuffleQuestions": {
+          "type": "boolean"
+        },
+        "shuffleOptions": {
+          "type": "boolean"
+        },
+        "maxViolations": {
+          "type": "number"
+        },
+        "autoSubmitOnMaxViolations": {
+          "type": "boolean"
+        },
+        "requireFullscreen": {
+          "type": "boolean"
+        },
+        "resultsPublished": {
+          "type": "boolean"
+        },
+        "questionCount": {
+          "type": "number"
+        },
+        "maxStudents": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "joinCode",
+        "title",
+        "description",
+        "durationMinutes",
+        "status",
+        "shuffleQuestions",
+        "shuffleOptions",
+        "maxViolations",
+        "autoSubmitOnMaxViolations",
+        "requireFullscreen",
+        "resultsPublished",
+        "questionCount",
+        "maxStudents",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Question": {
+      "title": "Question",
+      "description": "Student-visible MCQ question stem and options (answer key stored separately).",
+      "type": "object",
+      "properties": {
+        "examId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "prompt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "options": {
+          "type": "array"
+        },
+        "points": {
+          "type": "number"
+        },
+        "order": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["examId", "ownerId", "prompt", "options", "points", "order", "updatedAt"]
+    },
+    "AnswerKey": {
+      "title": "AnswerKey",
+      "description": "Instructor-only answer key entry keeping correct answers isolated from students.",
+      "type": "object",
+      "properties": {
+        "examId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "correctIndex": {
+          "type": "number"
+        },
+        "explanation": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["examId", "ownerId", "correctIndex", "explanation", "updatedAt"]
+    },
+    "Attempt": {
+      "title": "Attempt",
+      "description": "A student's single exam attempt with shuffled order, answers, violations, and instructor-assigned grade.",
+      "type": "object",
+      "properties": {
+        "examId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "studentCode": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "in_progress",
+            "submitted",
+            "auto_submitted_time",
+            "auto_submitted_violation"
+          ]
+        },
+        "questionOrder": {
+          "type": "array"
+        },
+        "answers": {
+          "type": "object"
+        },
+        "flaggedQuestionIds": {
+          "type": "array"
+        },
+        "answeredCount": {
+          "type": "number"
+        },
+        "totalQuestions": {
+          "type": "number"
+        },
+        "violationCount": {
+          "type": "number"
+        },
+        "violationLog": {
+          "type": "array"
+        },
+        "startedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "expiresAtMs": {
+          "type": "number"
+        },
+        "submittedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "lastActiveAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "score": {
+          "type": "number"
+        },
+        "maxScore": {
+          "type": "number"
+        },
+        "gradedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "examId",
+        "ownerId",
+        "studentUid",
+        "studentName",
+        "studentCode",
+        "status",
+        "questionOrder",
+        "answers",
+        "flaggedQuestionIds",
+        "answeredCount",
+        "totalQuestions",
+        "violationCount",
+        "violationLog",
+        "startedAt",
+        "expiresAtMs",
+        "lastActiveAt"
+      ]
+    },
+    "InstructorConfig": {
+      "title": "InstructorConfig",
+      "description": "Salted SHA-256 hash of an instructor's console access password.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "passwordHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]+$"
+        },
+        "salt": {
+          "type": "string",
+          "minLength": 32,
+          "maxLength": 32,
+          "pattern": "^[a-f0-9]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "passwordHash", "salt", "createdAt", "updatedAt"]
+    },
+    "RoomSlug": {
+      "title": "RoomSlug",
+      "description": "Simple human-readable room name mapping to an exam room ID for direct student redirect links.",
+      "type": "object",
+      "properties": {
+        "examId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "joinCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 12,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "isOpen": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["examId", "ownerId", "joinCode", "title", "isOpen", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/instructorConfig/{userId}": {
+      "schema": { "$ref": "InstructorConfig" },
+      "description": "Per-instructor password hash protecting the Instructor section."
+    },
+    "/roomSlugs/{slug}": {
+      "schema": { "$ref": "RoomSlug" },
+      "description": "Exact-match simple room name lookup documents for standalone student redirect links."
+    },
+    "/roomCodes/{joinCode}": {
+      "schema": { "$ref": "RoomCode" },
+      "description": "Exact-match join code lookup documents for exam rooms."
+    },
+    "/exams/{examId}": {
+      "schema": { "$ref": "Exam" },
+      "description": "Instructor-owned exam room configurations."
+    },
+    "/exams/{examId}/questions/{questionId}": {
+      "schema": { "$ref": "Question" },
+      "description": "MCQ question stems and options without answer keys."
+    },
+    "/exams/{examId}/answerKeys/{questionId}": {
+      "schema": { "$ref": "AnswerKey" },
+      "description": "Instructor-only answer keys isolated from student read access."
+    },
+    "/exams/{examId}/attempts/{studentUid}": {
+      "schema": { "$ref": "Attempt" },
+      "description": "Student exam attempts keyed by student UID."
+    }
+  }
+}

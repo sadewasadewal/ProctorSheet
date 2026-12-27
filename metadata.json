@@ -1,0 +1,8 @@
+{
+  "name": "ProctorSheet",
+  "description": "Monochrome online MCQ examination platform with shareable join links, room codes, shuffled papers, live proctoring, and strict tab-switching detection.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

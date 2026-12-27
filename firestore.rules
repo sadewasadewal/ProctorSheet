@@ -1,0 +1,424 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidJoinCode(code) {
+      return code is string && code.size() >= 4 && code.size() <= 12 && code.matches('^[A-Z0-9]+$');
+    }
+
+    function isValidSlug(slug) {
+      return slug is string && slug.size() >= 3 && slug.size() <= 40 && slug.matches('^[a-z0-9][a-z0-9\\-]*[a-z0-9]$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function examDoc(examId) {
+      return get(/databases/$(database)/documents/exams/$(examId)).data;
+    }
+
+    function examExists(examId) {
+      return exists(/databases/$(database)/documents/exams/$(examId));
+    }
+
+    function isExamOwner(examId) {
+      return isSignedIn() && examExists(examId) && examDoc(examId).ownerId == request.auth.uid;
+    }
+
+    // --- Validation Blueprints ---
+    function isValidInstructorConfig(data) {
+      return data.keys().hasAll(['ownerId', 'passwordHash', 'salt', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'passwordHash', 'salt', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.passwordHash is string && data.passwordHash.size() == 64 && data.passwordHash.matches('^[a-f0-9]+$')
+        && data.salt is string && data.salt.size() == 32 && data.salt.matches('^[a-f0-9]+$')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRoomSlug(data) {
+      return data.keys().hasAll(['examId', 'ownerId', 'joinCode', 'title', 'isOpen', 'createdAt'])
+        && data.keys().hasOnly(['examId', 'ownerId', 'joinCode', 'title', 'isOpen', 'createdAt'])
+        && isValidId(data.examId)
+        && isValidId(data.ownerId)
+        && isValidJoinCode(data.joinCode)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.isOpen is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidRoomCode(data) {
+      return data.keys().hasAll(['examId', 'ownerId', 'title', 'isOpen', 'createdAt'])
+        && data.keys().hasOnly(['examId', 'ownerId', 'title', 'isOpen', 'createdAt'])
+        && isValidId(data.examId)
+        && isValidId(data.ownerId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.isOpen is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidExam(data) {
+      return data.keys().hasAll([
+          'ownerId', 'joinCode', 'title', 'description', 'durationMinutes', 'status',
+          'shuffleQuestions', 'shuffleOptions', 'maxViolations',
+          'autoSubmitOnMaxViolations', 'requireFullscreen', 'resultsPublished',
+          'questionCount', 'maxStudents', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'joinCode', 'roomSlug', 'title', 'description', 'durationMinutes', 'status',
+          'shuffleQuestions', 'shuffleOptions', 'maxViolations',
+          'autoSubmitOnMaxViolations', 'requireFullscreen', 'resultsPublished',
+          'questionCount', 'maxStudents', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isValidJoinCode(data.joinCode)
+        && (!('roomSlug' in data) || data.roomSlug == '' || isValidSlug(data.roomSlug))
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.description is string && data.description.size() <= 600
+        && data.durationMinutes is number && data.durationMinutes >= 1 && data.durationMinutes <= 240
+        && data.status in ['draft', 'open', 'closed']
+        && data.shuffleQuestions is bool
+        && data.shuffleOptions is bool
+        && data.maxViolations is number && data.maxViolations >= 1 && data.maxViolations <= 10
+        && data.autoSubmitOnMaxViolations is bool
+        && data.requireFullscreen is bool
+        && data.resultsPublished is bool
+        && data.questionCount is number && data.questionCount >= 0 && data.questionCount <= 100
+        && data.maxStudents is number && data.maxStudents >= 1 && data.maxStudents <= 100
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidQuestion(data) {
+      return data.keys().hasAll(['examId', 'ownerId', 'prompt', 'options', 'points', 'order', 'updatedAt'])
+        && data.keys().hasOnly(['examId', 'ownerId', 'prompt', 'options', 'points', 'order', 'updatedAt'])
+        && isValidId(data.examId)
+        && isValidId(data.ownerId)
+        && data.prompt is string && data.prompt.size() >= 1 && data.prompt.size() <= 1000
+        && data.options is list && data.options.size() >= 2 && data.options.size() <= 6
+        && data.options[0] is string && data.options[0].size() >= 1 && data.options[0].size() <= 400
+        && data.points is number && data.points >= 1 && data.points <= 100
+        && data.order is number && data.order >= 0 && data.order <= 200
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAnswerKey(data) {
+      return data.keys().hasAll(['examId', 'ownerId', 'correctIndex', 'explanation', 'updatedAt'])
+        && data.keys().hasOnly(['examId', 'ownerId', 'correctIndex', 'explanation', 'updatedAt'])
+        && isValidId(data.examId)
+        && isValidId(data.ownerId)
+        && data.correctIndex is number && data.correctIndex >= 0 && data.correctIndex <= 5
+        && data.explanation is string && data.explanation.size() <= 500
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAttempt(data) {
+      return data.keys().hasAll([
+          'examId', 'ownerId', 'studentUid', 'studentName', 'studentCode',
+          'status', 'questionOrder', 'answers', 'flaggedQuestionIds',
+          'answeredCount', 'totalQuestions', 'violationCount', 'violationLog',
+          'startedAt', 'expiresAtMs', 'lastActiveAt'
+        ])
+        && data.keys().hasOnly([
+          'examId', 'ownerId', 'studentUid', 'studentName', 'studentCode',
+          'status', 'questionOrder', 'answers', 'flaggedQuestionIds',
+          'answeredCount', 'totalQuestions', 'violationCount', 'violationLog',
+          'startedAt', 'expiresAtMs', 'submittedAt', 'lastActiveAt',
+          'score', 'maxScore', 'gradedAt'
+        ])
+        && isValidId(data.examId)
+        && isValidId(data.ownerId)
+        && isValidId(data.studentUid)
+        && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 80
+        && data.studentCode is string && data.studentCode.size() <= 40
+        && data.status in ['in_progress', 'submitted', 'auto_submitted_time', 'auto_submitted_violation']
+        && data.questionOrder is list && data.questionOrder.size() <= 100
+        && (data.questionOrder.size() == 0 || data.questionOrder[0] is string)
+        && data.answers is map && data.answers.size() <= 100
+        && data.flaggedQuestionIds is list && data.flaggedQuestionIds.size() <= 100
+        && (data.flaggedQuestionIds.size() == 0 || data.flaggedQuestionIds[0] is string)
+        && data.answeredCount is number && data.answeredCount >= 0 && data.answeredCount <= 100
+        && data.totalQuestions is number && data.totalQuestions >= 0 && data.totalQuestions <= 100
+        && data.violationCount is number && data.violationCount >= 0 && data.violationCount <= 50
+        && data.violationLog is list && data.violationLog.size() <= 20
+        && (data.violationLog.size() == 0 || data.violationLog[0] is string)
+        && data.startedAt is timestamp
+        && data.expiresAtMs is number && data.expiresAtMs > 0
+        && (!('submittedAt' in data) || data.submittedAt == null || data.submittedAt is timestamp)
+        && data.lastActiveAt is timestamp
+        && (!('score' in data) || data.score == null || (data.score is number && data.score >= 0 && data.score <= 10000))
+        && (!('maxScore' in data) || data.maxScore == null || (data.maxScore is number && data.maxScore >= 0 && data.maxScore <= 10000))
+        && (!('gradedAt' in data) || data.gradedAt == null || data.gradedAt is timestamp);
+    }
+
+    // --- Collection: instructorConfig (salted SHA-256 console passcode per instructor) ---
+    match /instructorConfig/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && userId == request.auth.uid;
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && isValidInstructorConfig(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && isValidInstructorConfig(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['passwordHash', 'salt', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // --- Collection: roomSlugs (simple human-readable room name lookup only, no list enumeration) ---
+    match /roomSlugs/{slug} {
+      allow get: if isSignedIn() && isValidSlug(slug);
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidSlug(slug)
+        && isValidRoomSlug(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/exams/$(incoming().examId))
+        && getAfter(/databases/$(database)/documents/exams/$(incoming().examId)).data.ownerId == request.auth.uid;
+      allow update: if isVerified()
+        && isValidSlug(slug)
+        && isValidRoomSlug(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().examId == existing().examId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['joinCode', 'title', 'isOpen']);
+      allow delete: if isVerified()
+        && isValidSlug(slug)
+        && existing().ownerId == request.auth.uid;
+    }
+
+    // --- Collection: roomCodes (exact lookup only, no list enumeration) ---
+    match /roomCodes/{joinCode} {
+      allow get: if isSignedIn() && isValidJoinCode(joinCode);
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidJoinCode(joinCode)
+        && isValidRoomCode(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/exams/$(incoming().examId))
+        && getAfter(/databases/$(database)/documents/exams/$(incoming().examId)).data.ownerId == request.auth.uid;
+      allow update: if isVerified()
+        && isValidJoinCode(joinCode)
+        && isValidRoomCode(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().examId == existing().examId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'isOpen']);
+      allow delete: if isVerified()
+        && isValidJoinCode(joinCode)
+        && existing().ownerId == request.auth.uid;
+    }
+
+    // --- Collection: exams ---
+    match /exams/{examId} {
+      allow get: if isSignedIn() && isValidId(examId) && (
+        existing().ownerId == request.auth.uid
+        || existing().status == 'open'
+        || existing().status == 'closed'
+      );
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(examId)
+        && isValidExam(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(examId)
+        && isValidExam(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'joinCode', 'roomSlug', 'title', 'description', 'durationMinutes', 'status',
+          'shuffleQuestions', 'shuffleOptions', 'maxViolations',
+          'autoSubmitOnMaxViolations', 'requireFullscreen', 'resultsPublished',
+          'questionCount', 'maxStudents', 'updatedAt'
+        ]);
+      allow delete: if isVerified()
+        && isValidId(examId)
+        && existing().ownerId == request.auth.uid;
+
+      // --- Subcollection: questions (no correct answers) ---
+      match /questions/{questionId} {
+        allow get: if isSignedIn() && isValidId(examId) && isValidId(questionId) && (
+          existing().ownerId == request.auth.uid
+          || (examExists(examId) && (examDoc(examId).status == 'open' || (examDoc(examId).status == 'closed' && examDoc(examId).resultsPublished == true)))
+        );
+        allow list: if isSignedIn() && (
+          resource.data.ownerId == request.auth.uid
+          || (examExists(examId) && (examDoc(examId).status == 'open' || (examDoc(examId).status == 'closed' && examDoc(examId).resultsPublished == true)))
+        );
+        allow create: if isVerified()
+          && isValidId(examId)
+          && isValidId(questionId)
+          && isValidQuestion(incoming())
+          && incoming().examId == examId
+          && incoming().ownerId == request.auth.uid
+          && incoming().updatedAt == request.time
+          && isExamOwner(examId);
+        allow update: if isVerified()
+          && isValidId(examId)
+          && isValidId(questionId)
+          && isValidQuestion(incoming())
+          && existing().ownerId == request.auth.uid
+          && incoming().examId == existing().examId
+          && incoming().ownerId == existing().ownerId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['prompt', 'options', 'points', 'order', 'updatedAt']);
+        allow delete: if isVerified()
+          && isValidId(examId)
+          && isValidId(questionId)
+          && existing().ownerId == request.auth.uid;
+      }
+
+      // --- Subcollection: answerKeys (instructor-only) ---
+      match /answerKeys/{questionId} {
+        allow get: if isSignedIn()
+          && isValidId(examId)
+          && isValidId(questionId)
+          && existing().ownerId == request.auth.uid;
+        allow list: if isSignedIn()
+          && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerified()
+          && isValidId(examId)
+          && isValidId(questionId)
+          && isValidAnswerKey(incoming())
+          && incoming().examId == examId
+          && incoming().ownerId == request.auth.uid
+          && incoming().updatedAt == request.time
+          && isExamOwner(examId);
+        allow update: if isVerified()
+          && isValidId(examId)
+          && isValidId(questionId)
+          && isValidAnswerKey(incoming())
+          && existing().ownerId == request.auth.uid
+          && incoming().examId == existing().examId
+          && incoming().ownerId == existing().ownerId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['correctIndex', 'explanation', 'updatedAt']);
+        allow delete: if isVerified()
+          && isValidId(examId)
+          && isValidId(questionId)
+          && existing().ownerId == request.auth.uid;
+      }
+
+      // --- Subcollection: attempts (one per studentUid) ---
+      match /attempts/{studentUid} {
+        allow get: if isSignedIn()
+          && isValidId(examId)
+          && isValidId(studentUid)
+          && (studentUid == request.auth.uid || (resource != null && existing().ownerId == request.auth.uid));
+        allow list: if isSignedIn()
+          && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerified()
+          && isValidId(examId)
+          && isValidId(studentUid)
+          && studentUid == request.auth.uid
+          && isValidAttempt(incoming())
+          && incoming().examId == examId
+          && incoming().studentUid == request.auth.uid
+          && incoming().status == 'in_progress'
+          && incoming().violationCount == 0
+          && incoming().startedAt == request.time
+          && incoming().lastActiveAt == request.time
+          && (!('score' in incoming()) || incoming().score == null)
+          && (!('maxScore' in incoming()) || incoming().maxScore == null)
+          && (!('gradedAt' in incoming()) || incoming().gradedAt == null)
+          && examExists(examId)
+          && examDoc(examId).status == 'open'
+          && incoming().ownerId == examDoc(examId).ownerId;
+        allow update: if isVerified()
+          && isValidId(examId)
+          && isValidId(studentUid)
+          && isValidAttempt(incoming())
+          && incoming().examId == existing().examId
+          && incoming().ownerId == existing().ownerId
+          && incoming().studentUid == existing().studentUid
+          && incoming().startedAt == existing().startedAt
+          && incoming().expiresAtMs == existing().expiresAtMs
+          && (
+            // Tier 1: Instructor grading action
+            (
+              existing().ownerId == request.auth.uid
+              && incoming().gradedAt == request.time
+              && incoming().diff(existing()).affectedKeys().hasOnly(['score', 'maxScore', 'gradedAt'])
+            )
+            ||
+            // Tier 2: Student active attempt actions (locked once submitted)
+            (
+              existing().studentUid == request.auth.uid
+              && existing().status == 'in_progress'
+              && incoming().lastActiveAt == request.time
+              && incoming().violationCount >= existing().violationCount
+              && (
+                // Action: Save progress
+                (
+                  incoming().status == 'in_progress'
+                  && incoming().diff(existing()).affectedKeys().hasOnly(['answers', 'flaggedQuestionIds', 'answeredCount', 'lastActiveAt'])
+                )
+                ||
+                // Action: Record anti-cheat violation
+                (
+                  incoming().status == 'in_progress'
+                  && incoming().diff(existing()).affectedKeys().hasOnly(['violationCount', 'violationLog', 'lastActiveAt'])
+                )
+                ||
+                // Action: Submit exam (terminal transition)
+                (
+                  incoming().status in ['submitted', 'auto_submitted_time', 'auto_submitted_violation']
+                  && incoming().submittedAt == request.time
+                  && incoming().diff(existing()).affectedKeys().hasOnly([
+                    'answers', 'flaggedQuestionIds', 'answeredCount',
+                    'violationCount', 'violationLog', 'status',
+                    'submittedAt', 'lastActiveAt'
+                  ])
+                )
+              )
+            )
+          );
+        allow delete: if isVerified()
+          && isValidId(examId)
+          && isValidId(studentUid)
+          && existing().ownerId == request.auth.uid;
+      }
+    }
+  }
+}
