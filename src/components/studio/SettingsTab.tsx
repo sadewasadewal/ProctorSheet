@@ -409,10 +409,10 @@ export function SettingsTab({ exam, onRefresh, onDeleted }: SettingsTabProps) {
               />
               <div>
                 <p className="text-sm font-medium text-neutral-950">
-                  Auto-submit paper when violation limit is reached
+                  Lock paper when violation limit is reached (2-min unlock timer)
                 </p>
                 <p className="text-xs text-neutral-500">
-                  Locks and submits a student&apos;s paper immediately on their final tab-switch strike.
+                  Locks a student&apos;s paper for 02:00 waiting for your override code on every violation at or over the limit.
                 </p>
               </div>
             </label>

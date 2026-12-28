@@ -463,17 +463,16 @@ service cloud.firestore {
                   && incoming().diff(existing()).affectedKeys().hasOnly(['answers', 'flaggedQuestionIds', 'answeredCount', 'lastActiveAt'])
                 )
                 ||
-                // Action: Record anti-cheat violation (optionally starting 5-min grace lock)
+                // Action: Record anti-cheat violation (optionally starting 2-min grace lock)
                 (
                   incoming().status == 'in_progress'
                   && incoming().diff(existing()).affectedKeys().hasOnly(['violationCount', 'violationLog', 'violationLockExpiresAtMs', 'lastActiveAt'])
                 )
                 ||
-                // Action: One-time instructor override unlock during violation grace lock
+                // Action: Instructor override unlock during violation grace lock (repeatable with fresh single-use codes)
                 (
                   incoming().status == 'in_progress'
                   && existing().violationLockExpiresAtMs != null
-                  && (!('violationOverrideUsed' in existing()) || existing().violationOverrideUsed == false)
                   && incoming().violationOverrideUsed == true
                   && incoming().violationLockExpiresAtMs == null
                   && isValidJoinCode(incoming().overrideCodeUsed)

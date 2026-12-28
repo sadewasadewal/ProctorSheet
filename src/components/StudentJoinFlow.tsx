@@ -437,7 +437,7 @@ export function StudentJoinFlow({
               </li>
               <li>
                 {loadedExam.autoSubmitOnMaxViolations
-                  ? `Reaching ${loadedExam.maxViolations} violations will automatically lock and submit your paper.`
+                  ? `Reaching ${loadedExam.maxViolations} violations will lock your paper for 2 minutes until your instructor unlocks it.`
                   : `Your instructor will see every recorded violation after ${loadedExam.maxViolations} warnings.`}
               </li>
               <li>

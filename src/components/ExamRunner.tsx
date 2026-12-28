@@ -97,9 +97,6 @@ export function ExamRunner({
       ? Math.max(0, initialAttempt.violationLockExpiresAtMs - Date.now())
       : 0,
   );
-  const [overrideUsed, setOverrideUsed] = useState<boolean>(
-    Boolean(initialAttempt.violationOverrideUsed),
-  );
   const [overrideInput, setOverrideInput] = useState('');
   const [overrideError, setOverrideError] = useState('');
   const [unlocking, setUnlocking] = useState(false);
@@ -120,7 +117,6 @@ export function ExamRunner({
   const violationCountRef = useRef(violationCount);
   const violationLogRef = useRef(violationLog);
   const violationLockRef = useRef<number | null>(violationLockExpiresAtMs);
-  const overrideUsedRef = useRef<boolean>(overrideUsed);
   const lastViolationAtRef = useRef(0);
   const postUnlockGraceUntilRef = useRef(0);
   const dirtyRef = useRef(false);
@@ -142,9 +138,6 @@ export function ExamRunner({
   useEffect(() => {
     violationLockRef.current = violationLockExpiresAtMs;
   }, [violationLockExpiresAtMs]);
-  useEffect(() => {
-    overrideUsedRef.current = overrideUsed;
-  }, [overrideUsed]);
 
   const totalQuestions = orderedQuestions.length;
   const answeredCount = orderedQuestions.filter((q) => answers[q.id] !== undefined).length;
@@ -235,7 +228,7 @@ export function ExamRunner({
     [exam.id, initialAttempt, onFinish, preview],
   );
 
-  // Countdown timer + 15-minute floating reminder + 5-minute grace lock expiry
+  // Countdown timer + 15-minute floating reminder + 2-minute grace lock expiry
   useEffect(() => {
     const tick = () => {
       const now = Date.now();
@@ -314,7 +307,7 @@ export function ExamRunner({
       lastViolationAtRef.current = now;
 
       const timeStr = formatClockTime(new Date(now));
-      const nextCount = violationCountRef.current + 1;
+      const nextCount = Math.min(50, violationCountRef.current + 1);
       const entry = `${timeStr} · ${reason}`;
       const nextLog = [...violationLogRef.current, entry].slice(-LIMITS.MAX_VIOLATION_LOG);
 
@@ -324,36 +317,25 @@ export function ExamRunner({
       setViolationLog(nextLog);
 
       if (exam.autoSubmitOnMaxViolations && nextCount >= exam.maxViolations) {
-        if (!overrideUsedRef.current) {
-          // Give a 5-minute grace window requiring a single-use instructor override code
-          const lockUntil = now + 5 * 60 * 1000;
-          violationLockRef.current = lockUntil;
-          setViolationLockExpiresAtMs(lockUntil);
-          setLockRemainingMs(5 * 60 * 1000);
-          setActiveWarning(null);
-          setOverrideError('');
-          setOverrideInput('');
-          if (!preview) {
-            void recordAttemptViolation(
-              exam.id,
-              initialAttempt.studentUid,
-              nextCount,
-              nextLog,
-              lockUntil,
-            ).catch(() => {
-              // keep local lock active even if transient offline error
-            });
-          }
-        } else {
-          if (!preview) {
-            void recordAttemptViolation(
-              exam.id,
-              initialAttempt.studentUid,
-              nextCount,
-              nextLog,
-            ).catch(() => undefined);
-          }
-          void finalizeExam('auto_submitted_violation');
+        // Lock the paper for a 2-minute grace window requiring an instructor override code every time
+        const lockDurationMs = 2 * 60 * 1000;
+        const lockUntil = now + lockDurationMs;
+        violationLockRef.current = lockUntil;
+        setViolationLockExpiresAtMs(lockUntil);
+        setLockRemainingMs(lockDurationMs);
+        setActiveWarning(null);
+        setOverrideError('');
+        setOverrideInput('');
+        if (!preview) {
+          void recordAttemptViolation(
+            exam.id,
+            initialAttempt.studentUid,
+            nextCount,
+            nextLog,
+            lockUntil,
+          ).catch(() => {
+            // keep local lock active even if transient offline error
+          });
         }
       } else {
         if (!preview) {
@@ -389,11 +371,9 @@ export function ExamRunner({
       lastViolationAtRef.current = now;
       postUnlockGraceUntilRef.current = now + 4000;
       violationLockRef.current = null;
-      overrideUsedRef.current = true;
       violationLogRef.current = nextLog;
       setViolationLockExpiresAtMs(null);
       setLockRemainingMs(0);
-      setOverrideUsed(true);
       setViolationLog(nextLog);
       setOverrideInput('');
       setOverrideError('');
@@ -1129,7 +1109,7 @@ export function ExamRunner({
             </p>
             <p className="text-xs text-neutral-400 leading-relaxed mb-8">
               {exam.autoSubmitOnMaxViolations
-                ? `If you reach ${exam.maxViolations} total strikes, your paper will be submitted automatically.`
+                ? `Reaching ${exam.maxViolations} or more strikes will lock your paper for 2 minutes until your instructor unlocks it.`
                 : 'Continued violations will remain flagged on your instructor report.'}
             </p>
             <button
@@ -1175,8 +1155,8 @@ export function ExamRunner({
             <p className="text-sm text-neutral-300 leading-relaxed mb-6">
               You have exceeded the focus violation limit. Your paper will be{' '}
               <span className="text-white font-medium">submitted automatically</span> when the
-              5-minute countdown reaches <span className="font-mono text-white">00:00</span>. Call
-              your instructor to enter the one-time override code to continue.
+              2-minute countdown reaches <span className="font-mono text-white">00:00</span>. Call
+              your instructor to enter a valid override code to continue.
             </p>
 
             <div className="space-y-4">
@@ -1229,7 +1209,7 @@ export function ExamRunner({
                   disabled={unlocking || overrideInput.length < 4}
                   className="flex-1 py-2.5 px-4 text-sm font-medium bg-white text-neutral-950 hover:bg-neutral-200 disabled:bg-neutral-600 disabled:text-neutral-300 rounded-lg transition-colors whitespace-nowrap"
                 >
-                  {unlocking ? 'Verifying...' : 'Unlock Exam (1x)'}
+                  {unlocking ? 'Verifying...' : 'Unlock Exam'}
                 </button>
                 <button
                   type="button"

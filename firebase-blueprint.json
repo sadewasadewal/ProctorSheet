@@ -360,7 +360,7 @@
     },
     "OverrideCode": {
       "title": "OverrideCode",
-      "description": "Single-use instructor code to unlock a candidate during the 5-minute focus-violation grace period.",
+      "description": "Single-use instructor code to unlock a candidate during the 2-minute focus-violation grace period.",
       "type": "object",
       "properties": {
         "ownerId": {

@@ -132,8 +132,9 @@ export function InstructorGate({
                 </button>
               </div>
               <p className="text-xs text-red-700/90">
-                Keep private. Type this on a locked student&apos;s laptop during the 5-minute grace
-                period to unlock them once. Regenerate a new code after each use.
+                Keep private. Type this on a locked student&apos;s laptop during the 2-minute grace
+                period to unlock them. Each code expires after use—regenerate a fresh one before the
+                next unlock.
               </p>
             </div>
           )}

@@ -341,7 +341,7 @@ export function InstructorDashboard({
                 <p className="text-xs text-red-700/90">
                   {overrideStatus?.used
                     ? `Expired${overrideStatus.usedByStudentName ? ` — used by ${overrideStatus.usedByStudentName}` : ''}. Regenerate a new code before unlocking another candidate.`
-                    : 'Keep private. Unlocks a locked student during the 5-minute grace window. Expires immediately once used.'}
+                    : 'Keep private. Unlocks a locked student during the 2-minute grace window. Expires immediately once used—regenerate for the next unlock.'}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2.5">
