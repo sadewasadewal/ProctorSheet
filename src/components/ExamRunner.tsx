@@ -122,6 +122,7 @@ export function ExamRunner({
   const violationLockRef = useRef<number | null>(violationLockExpiresAtMs);
   const overrideUsedRef = useRef<boolean>(overrideUsed);
   const lastViolationAtRef = useRef(0);
+  const postUnlockGraceUntilRef = useRef(0);
   const dirtyRef = useRef(false);
   const saveTimerRef = useRef<number | null>(null);
   const blurTimerRef = useRef<number | null>(null);
@@ -306,6 +307,8 @@ export function ExamRunner({
     (reason: string) => {
       if (submittedRef.current || violationLockRef.current !== null) return;
       const now = Date.now();
+      // Ignore transient focus events immediately after an instructor unlock
+      if (now < postUnlockGraceUntilRef.current) return;
       // Debounce 1.2s so simultaneous blur + visibilitychange counts as 1 strike
       if (now - lastViolationAtRef.current < 1200) return;
       lastViolationAtRef.current = now;
@@ -376,8 +379,37 @@ export function ExamRunner({
     ],
   );
 
-  const handleInstructorUnlock = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const completeUnlock = useCallback(
+    async (nextLog: string[]) => {
+      if (blurTimerRef.current !== null) {
+        window.clearTimeout(blurTimerRef.current);
+        blurTimerRef.current = null;
+      }
+      const now = Date.now();
+      lastViolationAtRef.current = now;
+      postUnlockGraceUntilRef.current = now + 4000;
+      violationLockRef.current = null;
+      overrideUsedRef.current = true;
+      violationLogRef.current = nextLog;
+      setViolationLockExpiresAtMs(null);
+      setLockRemainingMs(0);
+      setOverrideUsed(true);
+      setViolationLog(nextLog);
+      setOverrideInput('');
+      setOverrideError('');
+      if (exam.requireFullscreen && !document.fullscreenElement) {
+        try {
+          await document.documentElement.requestFullscreen();
+        } catch {
+          // ignore
+        }
+      }
+    },
+    [exam.requireFullscreen],
+  );
+
+  const handleInstructorUnlock = async () => {
+    if (unlocking) return;
     setOverrideError('');
     const clean = normalizeJoinCode(overrideInput);
     if (clean.length < 4) {
@@ -392,14 +424,7 @@ export function ExamRunner({
     ].slice(-LIMITS.MAX_VIOLATION_LOG);
 
     if (preview) {
-      violationLockRef.current = null;
-      overrideUsedRef.current = true;
-      violationLogRef.current = nextLog;
-      setViolationLockExpiresAtMs(null);
-      setLockRemainingMs(0);
-      setOverrideUsed(true);
-      setViolationLog(nextLog);
-      setOverrideInput('');
+      await completeUnlock(nextLog);
       return;
     }
 
@@ -415,21 +440,7 @@ export function ExamRunner({
         setOverrideError(result.reason ?? 'Invalid override code.');
         return;
       }
-      violationLockRef.current = null;
-      overrideUsedRef.current = true;
-      violationLogRef.current = nextLog;
-      setViolationLockExpiresAtMs(null);
-      setLockRemainingMs(0);
-      setOverrideUsed(true);
-      setViolationLog(nextLog);
-      setOverrideInput('');
-      if (exam.requireFullscreen && !document.fullscreenElement) {
-        try {
-          await document.documentElement.requestFullscreen();
-        } catch {
-          // ignore
-        }
-      }
+      await completeUnlock(nextLog);
     } catch {
       setOverrideError(
         'Could not verify that override code. Make sure the code is unused and regenerate a new one if needed.',
@@ -1168,7 +1179,7 @@ export function ExamRunner({
               your instructor to enter the one-time override code to continue.
             </p>
 
-            <form onSubmit={(e) => void handleInstructorUnlock(e)} className="space-y-4">
+            <div className="space-y-4">
               <div>
                 <label
                   htmlFor="override-code-input"
@@ -1178,19 +1189,30 @@ export function ExamRunner({
                 </label>
                 <input
                   id="override-code-input"
-                  type="password"
+                  name="instructor_override_verification"
+                  type="text"
                   autoFocus
-                  required
                   value={overrideInput}
                   onChange={(e) => {
                     setOverrideInput(normalizeJoinCode(e.target.value));
                     if (overrideError) setOverrideError('');
                   }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void handleInstructorUnlock();
+                    }
+                  }}
                   placeholder="Enter override code"
                   autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="characters"
                   spellCheck={false}
+                  data-lpignore="true"
+                  data-1p-ignore="true"
+                  data-form-type="other"
                   maxLength={12}
-                  className="w-full px-4 py-3 text-lg font-mono tracking-[0.22em] border border-red-400/60 rounded-lg bg-neutral-900 text-white placeholder:text-neutral-500 placeholder:tracking-normal placeholder:text-sm"
+                  className="masked-override-input w-full px-4 py-3 text-lg font-mono tracking-[0.22em] border border-red-400/60 rounded-lg bg-neutral-900 text-white placeholder:text-neutral-500 placeholder:tracking-normal placeholder:text-sm"
                 />
               </div>
 
@@ -1202,7 +1224,8 @@ export function ExamRunner({
 
               <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
                 <button
-                  type="submit"
+                  type="button"
+                  onClick={() => void handleInstructorUnlock()}
                   disabled={unlocking || overrideInput.length < 4}
                   className="flex-1 py-2.5 px-4 text-sm font-medium bg-white text-neutral-950 hover:bg-neutral-200 disabled:bg-neutral-600 disabled:text-neutral-300 rounded-lg transition-colors whitespace-nowrap"
                 >
@@ -1217,7 +1240,7 @@ export function ExamRunner({
                   Submit Now
                 </button>
               </div>
-            </form>
+            </div>
           </div>
         </div>
       )}
