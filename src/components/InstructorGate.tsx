@@ -30,7 +30,8 @@ export function InstructorGate({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [issuedStartCode, setIssuedStartCode] = useState<string | null>(null);
-  const [copiedCode, setCopiedCode] = useState(false);
+  const [issuedOverrideCode, setIssuedOverrideCode] = useState<string | null>(null);
+  const [copiedCode, setCopiedCode] = useState<'start' | 'override' | null>(null);
 
   useEffect(() => {
     if (unlocked) {
@@ -69,47 +70,79 @@ export function InstructorGate({
   }
 
   if (issuedStartCode) {
-    const handleCopy = async () => {
+    const handleCopy = async (value: string, kind: 'start' | 'override') => {
       try {
-        await navigator.clipboard.writeText(issuedStartCode);
-        setCopiedCode(true);
-        window.setTimeout(() => setCopiedCode(false), 1800);
+        await navigator.clipboard.writeText(value);
+        setCopiedCode(kind);
+        window.setTimeout(() => setCopiedCode(null), 1800);
       } catch {
         // ignore
       }
     };
 
     return (
-      <main className="max-w-md mx-auto px-6 py-16 lg:py-24">
-        <div className="border border-neutral-200 bg-white p-8 rounded-xl">
-          <div className="w-10 h-10 rounded-lg bg-neutral-100 border border-neutral-200 flex items-center justify-center text-neutral-950 mb-5">
-            <ShieldCheck className="w-5 h-5" />
+      <main className="max-w-lg mx-auto px-6 py-16 lg:py-24">
+        <div className="border border-neutral-200 bg-white p-8 rounded-xl space-y-6">
+          <div>
+            <div className="w-10 h-10 rounded-lg bg-neutral-100 border border-neutral-200 flex items-center justify-center text-neutral-950 mb-4">
+              <ShieldCheck className="w-5 h-5" />
+            </div>
+            <h1 className="text-xl font-semibold tracking-tight text-neutral-950 mb-1.5">
+              Your Instructor Codes
+            </h1>
+            <p className="text-sm text-neutral-600 leading-relaxed">
+              Save both codes below. You can also view, copy, or regenerate them anytime in the
+              Instructor Dashboard.
+            </p>
           </div>
-          <h1 className="text-xl font-semibold tracking-tight text-neutral-950 mb-1.5">
-            Your Shared Exam Start Code
-          </h1>
-          <p className="text-sm text-neutral-600 leading-relaxed mb-6">
-            This code stays the same for every exam you create. Announce it only after all
-            candidates have entered their details and are waiting to begin.
-          </p>
 
-          <div className="border border-neutral-300 rounded-lg bg-neutral-50 px-4 py-4 mb-6 flex items-center justify-between gap-3">
-            <span className="font-mono text-2xl font-semibold tracking-[0.25em] text-neutral-950 tabular-nums">
-              {issuedStartCode}
-            </span>
-            <button
-              type="button"
-              onClick={() => void handleCopy()}
-              className="px-3.5 py-2 text-xs font-medium border border-neutral-300 bg-white text-neutral-950 hover:border-neutral-950 rounded-lg transition-colors whitespace-nowrap shrink-0"
-            >
-              {copiedCode ? 'Copied' : 'Copy'}
-            </button>
+          <div className="space-y-2">
+            <p className="text-xs font-medium text-neutral-700">
+              Shared Exam Start Code (same for every exam)
+            </p>
+            <div className="border border-neutral-300 rounded-lg bg-neutral-50 px-4 py-3.5 flex items-center justify-between gap-3">
+              <span className="font-mono text-2xl font-semibold tracking-[0.25em] text-neutral-950 tabular-nums">
+                {issuedStartCode}
+              </span>
+              <button
+                type="button"
+                onClick={() => void handleCopy(issuedStartCode, 'start')}
+                className="px-3.5 py-2 text-xs font-medium border border-neutral-300 bg-white text-neutral-950 hover:border-neutral-950 rounded-lg transition-colors whitespace-nowrap shrink-0"
+              >
+                {copiedCode === 'start' ? 'Copied' : 'Copy'}
+              </button>
+            </div>
           </div>
+
+          {issuedOverrideCode && (
+            <div className="space-y-2">
+              <p className="text-xs font-medium text-red-700">
+                Focus Violation Override Code (single-use, expires after use)
+              </p>
+              <div className="border border-red-300 rounded-lg bg-red-50 px-4 py-3.5 flex items-center justify-between gap-3">
+                <span className="font-mono text-2xl font-semibold tracking-[0.22em] text-red-700 tabular-nums">
+                  {issuedOverrideCode}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleCopy(issuedOverrideCode, 'override')}
+                  className="px-3.5 py-2 text-xs font-medium bg-red-600 text-white hover:bg-red-700 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                >
+                  {copiedCode === 'override' ? 'Copied' : 'Copy'}
+                </button>
+              </div>
+              <p className="text-xs text-red-700/90">
+                Keep private. Type this on a locked student&apos;s laptop during the 5-minute grace
+                period to unlock them once. Regenerate a new code after each use.
+              </p>
+            </div>
+          )}
 
           <button
             type="button"
             onClick={() => {
               setIssuedStartCode(null);
+              setIssuedOverrideCode(null);
               onUnlock();
             }}
             className="w-full py-2.5 px-4 text-sm font-medium bg-neutral-950 text-white hover:bg-neutral-800 rounded-lg transition-colors whitespace-nowrap"
@@ -155,11 +188,12 @@ export function InstructorGate({
       }
       setSubmitting(true);
       try {
-        const startCode = await setInstructorPassword(user.uid, password, false);
+        const result = await setInstructorPassword(user.uid, password, false);
         setPassword('');
         setConfirmPassword('');
-        if (startCode) {
-          setIssuedStartCode(startCode);
+        if (result?.startCode) {
+          setIssuedStartCode(result.startCode);
+          setIssuedOverrideCode(result.overrideCode ?? null);
         } else {
           onUnlock();
         }

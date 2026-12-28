@@ -84,3 +84,34 @@
   animation: headline-focus-in 1.25s cubic-bezier(0.22, 1, 0.36, 1) both;
   will-change: filter, opacity, transform;
 }
+
+@keyframes progress-urgent-blink {
+  0%,
+  100% {
+    background-color: #dc2626;
+    opacity: 1;
+  }
+  50% {
+    background-color: #ef4444;
+    opacity: 0.38;
+  }
+}
+
+.animate-progress-blink {
+  animation: progress-urgent-blink 0.9s ease-in-out infinite;
+}
+
+@keyframes reminder-slide-down {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -24px);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+.animate-reminder-float {
+  animation: reminder-slide-down 0.35s cubic-bezier(0.22, 1, 0.36, 1) both;
+}

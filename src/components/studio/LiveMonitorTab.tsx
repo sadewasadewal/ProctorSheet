@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Check,
   Download,
@@ -17,6 +17,7 @@ import {
   computeAttemptScore,
   exportAttemptsToCsv,
   formatAttemptStatus,
+  formatRemainingTime,
   optionLetter,
 } from '../../utils/exam';
 
@@ -42,6 +43,12 @@ export function LiveMonitorTab({
   const [inspecting, setInspecting] = useState<AttemptDoc | null>(null);
   const [resetTarget, setResetTarget] = useState<AttemptDoc | null>(null);
   const [resetting, setResetting] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const activeCount = attempts.filter((a) => a.status === 'in_progress').length;
   const submittedCount = attempts.filter((a) => a.status !== 'in_progress').length;
@@ -205,28 +212,62 @@ export function LiveMonitorTab({
                   liveScore.maxScore > 0
                     ? Math.round((liveScore.score / liveScore.maxScore) * 100)
                     : 0;
+                const timeLeftMs =
+                  a.status === 'in_progress' ? Math.max(0, a.expiresAtMs - nowMs) : null;
+                const isLockActive =
+                  a.status === 'in_progress' &&
+                  typeof a.violationLockExpiresAtMs === 'number' &&
+                  a.violationLockExpiresAtMs > nowMs;
+                const lockLeftMs = isLockActive
+                  ? Math.max(0, (a.violationLockExpiresAtMs ?? 0) - nowMs)
+                  : 0;
+                const isUrgent =
+                  isLockActive || (timeLeftMs !== null && timeLeftMs <= 5 * 60 * 1000);
 
                 return (
-                  <tr key={a.id} className="hover:bg-neutral-50 transition-colors">
+                  <tr
+                    key={a.id}
+                    className={`transition-colors ${
+                      isLockActive ? 'bg-red-50/70 hover:bg-red-50' : 'hover:bg-neutral-50'
+                    }`}
+                  >
                     <td className="py-3.5 px-4">
                       <p className="font-medium text-neutral-950">{a.studentName}</p>
                       {a.studentCode && (
                         <p className="text-xs font-mono text-neutral-500">{a.studentCode}</p>
                       )}
                     </td>
-                    <td className="py-3.5 px-4 text-xs text-neutral-700 whitespace-nowrap">
-                      {formatAttemptStatus(a.status)}
+                    <td className="py-3.5 px-4 text-xs whitespace-nowrap">
+                      {isLockActive ? (
+                        <span className="font-semibold text-red-700 font-mono tabular-nums">
+                          Locked · {formatRemainingTime(lockLeftMs)}
+                        </span>
+                      ) : isUrgent && timeLeftMs !== null ? (
+                        <span className="font-semibold text-red-700 font-mono tabular-nums">
+                          In progress · {formatRemainingTime(timeLeftMs)}
+                        </span>
+                      ) : (
+                        <span className="text-neutral-700">{formatAttemptStatus(a.status)}</span>
+                      )}
                     </td>
                     <td className="py-3.5 px-4 min-w-[140px]">
-                      <div className="flex items-center justify-between text-xs font-mono text-neutral-700 mb-1 tabular-nums">
+                      <div
+                        className={`flex items-center justify-between text-xs font-mono mb-1 tabular-nums ${
+                          isUrgent ? 'text-red-700 font-semibold' : 'text-neutral-700'
+                        }`}
+                      >
                         <span>
                           {a.answeredCount}/{a.totalQuestions}
                         </span>
                         <span>{pct}%</span>
                       </div>
-                      <div className="w-full h-1.5 bg-neutral-200">
+                      <div
+                        className={`w-full h-1.5 ${isUrgent ? 'bg-red-200' : 'bg-neutral-200'}`}
+                      >
                         <div
-                          className="h-full bg-neutral-950 transition-all duration-200"
+                          className={`h-full transition-all duration-200 ${
+                            isUrgent ? 'bg-red-600 animate-progress-blink' : 'bg-neutral-950'
+                          }`}
                           style={{ width: `${pct}%` }}
                         />
                       </div>

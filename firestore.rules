@@ -55,13 +55,26 @@ service cloud.firestore {
     // --- Validation Blueprints ---
     function isValidInstructorConfig(data) {
       return data.keys().hasAll(['ownerId', 'passwordHash', 'salt', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'passwordHash', 'salt', 'startCode', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'passwordHash', 'salt', 'startCode', 'overrideCode', 'createdAt', 'updatedAt'])
         && isValidId(data.ownerId)
         && data.passwordHash is string && data.passwordHash.size() == 64 && data.passwordHash.matches('^[a-f0-9]+$')
         && data.salt is string && data.salt.size() == 32 && data.salt.matches('^[a-f0-9]+$')
         && (!('startCode' in data) || isValidJoinCode(data.startCode))
+        && (!('overrideCode' in data) || isValidJoinCode(data.overrideCode))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidOverrideCode(data) {
+      return data.keys().hasAll(['ownerId', 'used', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'used', 'createdAt', 'usedAt', 'usedByStudentUid', 'usedByStudentName', 'usedExamId'])
+        && isValidId(data.ownerId)
+        && data.used is bool
+        && data.createdAt is timestamp
+        && (!('usedAt' in data) || data.usedAt == null || data.usedAt is timestamp)
+        && (!('usedByStudentUid' in data) || data.usedByStudentUid == null || isValidId(data.usedByStudentUid))
+        && (!('usedByStudentName' in data) || data.usedByStudentName == null || (data.usedByStudentName is string && data.usedByStudentName.size() <= 80))
+        && (!('usedExamId' in data) || data.usedExamId == null || isValidId(data.usedExamId));
     }
 
     function isValidStartCode(data) {
@@ -159,7 +172,8 @@ service cloud.firestore {
           'status', 'questionOrder', 'answers', 'flaggedQuestionIds',
           'answeredCount', 'totalQuestions', 'violationCount', 'violationLog',
           'startedAt', 'expiresAtMs', 'submittedAt', 'lastActiveAt',
-          'score', 'maxScore', 'gradedAt'
+          'score', 'maxScore', 'gradedAt',
+          'violationLockExpiresAtMs', 'violationOverrideUsed', 'overrideCodeUsed'
         ])
         && isValidId(data.examId)
         && isValidId(data.ownerId)
@@ -183,7 +197,10 @@ service cloud.firestore {
         && data.lastActiveAt is timestamp
         && (!('score' in data) || data.score == null || (data.score is number && data.score >= 0 && data.score <= 10000))
         && (!('maxScore' in data) || data.maxScore == null || (data.maxScore is number && data.maxScore >= 0 && data.maxScore <= 10000))
-        && (!('gradedAt' in data) || data.gradedAt == null || data.gradedAt is timestamp);
+        && (!('gradedAt' in data) || data.gradedAt == null || data.gradedAt is timestamp)
+        && (!('violationLockExpiresAtMs' in data) || data.violationLockExpiresAtMs == null || (data.violationLockExpiresAtMs is number && data.violationLockExpiresAtMs > 0))
+        && (!('violationOverrideUsed' in data) || data.violationOverrideUsed is bool)
+        && (!('overrideCodeUsed' in data) || data.overrideCodeUsed == null || isValidJoinCode(data.overrideCodeUsed));
     }
 
     // --- Collection: instructorConfig (salted SHA-256 console passcode per instructor) ---
@@ -205,8 +222,31 @@ service cloud.firestore {
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['passwordHash', 'salt', 'startCode', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['passwordHash', 'salt', 'startCode', 'overrideCode', 'updatedAt']);
       allow delete: if false;
+    }
+
+    // --- Collection: overrideCodes (single-use instructor focus-violation unlock code) ---
+    match /overrideCodes/{overrideCode} {
+      allow get: if isValidJoinCode(overrideCode);
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidJoinCode(overrideCode)
+        && isValidOverrideCode(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().used == false
+        && incoming().createdAt == request.time;
+      allow update: if isValidJoinCode(overrideCode)
+        && isValidOverrideCode(incoming())
+        && existing().used == false
+        && incoming().used == true
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().usedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['used', 'usedAt', 'usedByStudentUid', 'usedByStudentName', 'usedExamId']);
+      allow delete: if isVerified()
+        && isValidJoinCode(overrideCode)
+        && existing().ownerId == request.auth.uid;
     }
 
     // --- Collection: startCodes (shared instructor code announced to waiting students) ---
@@ -423,10 +463,28 @@ service cloud.firestore {
                   && incoming().diff(existing()).affectedKeys().hasOnly(['answers', 'flaggedQuestionIds', 'answeredCount', 'lastActiveAt'])
                 )
                 ||
-                // Action: Record anti-cheat violation
+                // Action: Record anti-cheat violation (optionally starting 5-min grace lock)
                 (
                   incoming().status == 'in_progress'
-                  && incoming().diff(existing()).affectedKeys().hasOnly(['violationCount', 'violationLog', 'lastActiveAt'])
+                  && incoming().diff(existing()).affectedKeys().hasOnly(['violationCount', 'violationLog', 'violationLockExpiresAtMs', 'lastActiveAt'])
+                )
+                ||
+                // Action: One-time instructor override unlock during violation grace lock
+                (
+                  incoming().status == 'in_progress'
+                  && existing().violationLockExpiresAtMs != null
+                  && (!('violationOverrideUsed' in existing()) || existing().violationOverrideUsed == false)
+                  && incoming().violationOverrideUsed == true
+                  && incoming().violationLockExpiresAtMs == null
+                  && isValidJoinCode(incoming().overrideCodeUsed)
+                  && exists(/databases/$(database)/documents/overrideCodes/$(incoming().overrideCodeUsed))
+                  && get(/databases/$(database)/documents/overrideCodes/$(incoming().overrideCodeUsed)).data.used == false
+                  && get(/databases/$(database)/documents/overrideCodes/$(incoming().overrideCodeUsed)).data.ownerId == existing().ownerId
+                  && getAfter(/databases/$(database)/documents/overrideCodes/$(incoming().overrideCodeUsed)).data.used == true
+                  && getAfter(/databases/$(database)/documents/overrideCodes/$(incoming().overrideCodeUsed)).data.usedByStudentUid == existing().studentUid
+                  && incoming().diff(existing()).affectedKeys().hasOnly([
+                    'violationLockExpiresAtMs', 'violationOverrideUsed', 'overrideCodeUsed', 'violationLog', 'lastActiveAt'
+                  ])
                 )
                 ||
                 // Action: Submit exam (terminal transition)
@@ -435,7 +493,7 @@ service cloud.firestore {
                   && incoming().submittedAt == request.time
                   && incoming().diff(existing()).affectedKeys().hasOnly([
                     'answers', 'flaggedQuestionIds', 'answeredCount',
-                    'violationCount', 'violationLog', 'status',
+                    'violationCount', 'violationLog', 'violationLockExpiresAtMs', 'status',
                     'submittedAt', 'lastActiveAt'
                   ])
                 )

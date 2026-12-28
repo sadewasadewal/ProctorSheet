@@ -15,6 +15,7 @@ import {
   recordAttemptViolation,
   saveAttemptProgress,
   submitStudentAttempt,
+  unlockAttemptWithOverrideCode,
 } from '../services/examService';
 import {
   LIMITS,
@@ -23,7 +24,13 @@ import {
   type ExamDoc,
   type QuestionDoc,
 } from '../types';
-import { formatClockTime, formatRemainingTime, optionLetter, seededShuffle } from '../utils/exam';
+import {
+  formatClockTime,
+  formatRemainingTime,
+  normalizeJoinCode,
+  optionLetter,
+  seededShuffle,
+} from '../utils/exam';
 
 interface ExamRunnerProps {
   exam: ExamDoc;
@@ -82,6 +89,24 @@ export function ExamRunner({
   const [violationCount, setViolationCount] = useState(initialAttempt.violationCount ?? 0);
   const [violationLog, setViolationLog] = useState<string[]>(initialAttempt.violationLog ?? []);
   const [activeWarning, setActiveWarning] = useState<{ reason: string; time: string } | null>(null);
+  const [violationLockExpiresAtMs, setViolationLockExpiresAtMs] = useState<number | null>(
+    initialAttempt.violationLockExpiresAtMs ?? null,
+  );
+  const [lockRemainingMs, setLockRemainingMs] = useState<number>(() =>
+    initialAttempt.violationLockExpiresAtMs
+      ? Math.max(0, initialAttempt.violationLockExpiresAtMs - Date.now())
+      : 0,
+  );
+  const [overrideUsed, setOverrideUsed] = useState<boolean>(
+    Boolean(initialAttempt.violationOverrideUsed),
+  );
+  const [overrideInput, setOverrideInput] = useState('');
+  const [overrideError, setOverrideError] = useState('');
+  const [unlocking, setUnlocking] = useState(false);
+
+  const [show15MinReminder, setShow15MinReminder] = useState(false);
+  const reminderShownRef = useRef(false);
+
   const [isFullscreen, setIsFullscreen] = useState(Boolean(document.fullscreenElement));
 
   const [showSubmitModal, setShowSubmitModal] = useState(false);
@@ -94,6 +119,8 @@ export function ExamRunner({
   const flaggedRef = useRef(flagged);
   const violationCountRef = useRef(violationCount);
   const violationLogRef = useRef(violationLog);
+  const violationLockRef = useRef<number | null>(violationLockExpiresAtMs);
+  const overrideUsedRef = useRef<boolean>(overrideUsed);
   const lastViolationAtRef = useRef(0);
   const dirtyRef = useRef(false);
   const saveTimerRef = useRef<number | null>(null);
@@ -111,6 +138,12 @@ export function ExamRunner({
   useEffect(() => {
     violationLogRef.current = violationLog;
   }, [violationLog]);
+  useEffect(() => {
+    violationLockRef.current = violationLockExpiresAtMs;
+  }, [violationLockExpiresAtMs]);
+  useEffect(() => {
+    overrideUsedRef.current = overrideUsed;
+  }, [overrideUsed]);
 
   const totalQuestions = orderedQuestions.length;
   const answeredCount = orderedQuestions.filter((q) => answers[q.id] !== undefined).length;
@@ -201,19 +234,41 @@ export function ExamRunner({
     [exam.id, initialAttempt, onFinish, preview],
   );
 
-  // Countdown timer
+  // Countdown timer + 15-minute floating reminder + 5-minute grace lock expiry
   useEffect(() => {
     const tick = () => {
-      const left = Math.max(0, initialAttempt.expiresAtMs - Date.now());
+      const now = Date.now();
+      const left = Math.max(0, initialAttempt.expiresAtMs - now);
       setRemainingMs(left);
+
+      if (
+        !reminderShownRef.current &&
+        exam.durationMinutes > 15 &&
+        left > 0 &&
+        left <= 15 * 60 * 1000
+      ) {
+        reminderShownRef.current = true;
+        setShow15MinReminder(true);
+      }
+
       if (left <= 0 && !submittedRef.current) {
         void finalizeExam('auto_submitted_time');
+        return;
+      }
+
+      const lockUntil = violationLockRef.current;
+      if (lockUntil !== null) {
+        const lockLeft = Math.max(0, lockUntil - now);
+        setLockRemainingMs(lockLeft);
+        if (lockLeft <= 0 && !submittedRef.current) {
+          void finalizeExam('auto_submitted_violation');
+        }
       }
     };
     tick();
     const interval = window.setInterval(tick, 1000);
     return () => window.clearInterval(interval);
-  }, [initialAttempt.expiresAtMs, finalizeExam]);
+  }, [initialAttempt.expiresAtMs, exam.durationMinutes, finalizeExam]);
 
   // Debounced auto-save for answers & flags
   useEffect(() => {
@@ -249,7 +304,7 @@ export function ExamRunner({
   // Strict Anti-Cheating Engine: Tab switch, window blur, fullscreen exit, copy/paste/keys
   const registerViolation = useCallback(
     (reason: string) => {
-      if (submittedRef.current) return;
+      if (submittedRef.current || violationLockRef.current !== null) return;
       const now = Date.now();
       // Debounce 1.2s so simultaneous blur + visibilitychange counts as 1 strike
       if (now - lastViolationAtRef.current < 1200) return;
@@ -265,22 +320,124 @@ export function ExamRunner({
       setViolationCount(nextCount);
       setViolationLog(nextLog);
 
-      if (!preview) {
-        void recordAttemptViolation(exam.id, initialAttempt.studentUid, nextCount, nextLog).catch(
-          () => {
-            // keep local strike active even if transient offline error
-          },
-        );
-      }
-
       if (exam.autoSubmitOnMaxViolations && nextCount >= exam.maxViolations) {
-        void finalizeExam('auto_submitted_violation');
+        if (!overrideUsedRef.current) {
+          // Give a 5-minute grace window requiring a single-use instructor override code
+          const lockUntil = now + 5 * 60 * 1000;
+          violationLockRef.current = lockUntil;
+          setViolationLockExpiresAtMs(lockUntil);
+          setLockRemainingMs(5 * 60 * 1000);
+          setActiveWarning(null);
+          setOverrideError('');
+          setOverrideInput('');
+          if (!preview) {
+            void recordAttemptViolation(
+              exam.id,
+              initialAttempt.studentUid,
+              nextCount,
+              nextLog,
+              lockUntil,
+            ).catch(() => {
+              // keep local lock active even if transient offline error
+            });
+          }
+        } else {
+          if (!preview) {
+            void recordAttemptViolation(
+              exam.id,
+              initialAttempt.studentUid,
+              nextCount,
+              nextLog,
+            ).catch(() => undefined);
+          }
+          void finalizeExam('auto_submitted_violation');
+        }
       } else {
+        if (!preview) {
+          void recordAttemptViolation(
+            exam.id,
+            initialAttempt.studentUid,
+            nextCount,
+            nextLog,
+          ).catch(() => {
+            // keep local strike active even if transient offline error
+          });
+        }
         setActiveWarning({ reason, time: timeStr });
       }
     },
-    [exam.autoSubmitOnMaxViolations, exam.id, exam.maxViolations, finalizeExam, initialAttempt.studentUid, preview],
+    [
+      exam.autoSubmitOnMaxViolations,
+      exam.id,
+      exam.maxViolations,
+      finalizeExam,
+      initialAttempt.studentUid,
+      preview,
+    ],
   );
+
+  const handleInstructorUnlock = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setOverrideError('');
+    const clean = normalizeJoinCode(overrideInput);
+    if (clean.length < 4) {
+      setOverrideError('Enter the instructor override code.');
+      return;
+    }
+
+    const timeStr = formatClockTime(new Date());
+    const nextLog = [
+      ...violationLogRef.current,
+      `${timeStr} · Unlocked by instructor override`,
+    ].slice(-LIMITS.MAX_VIOLATION_LOG);
+
+    if (preview) {
+      violationLockRef.current = null;
+      overrideUsedRef.current = true;
+      violationLogRef.current = nextLog;
+      setViolationLockExpiresAtMs(null);
+      setLockRemainingMs(0);
+      setOverrideUsed(true);
+      setViolationLog(nextLog);
+      setOverrideInput('');
+      return;
+    }
+
+    setUnlocking(true);
+    try {
+      const result = await unlockAttemptWithOverrideCode(
+        exam,
+        initialAttempt,
+        clean,
+        nextLog,
+      );
+      if (!result.ok) {
+        setOverrideError(result.reason ?? 'Invalid override code.');
+        return;
+      }
+      violationLockRef.current = null;
+      overrideUsedRef.current = true;
+      violationLogRef.current = nextLog;
+      setViolationLockExpiresAtMs(null);
+      setLockRemainingMs(0);
+      setOverrideUsed(true);
+      setViolationLog(nextLog);
+      setOverrideInput('');
+      if (exam.requireFullscreen && !document.fullscreenElement) {
+        try {
+          await document.documentElement.requestFullscreen();
+        } catch {
+          // ignore
+        }
+      }
+    } catch {
+      setOverrideError(
+        'Could not verify that override code. Make sure the code is unused and regenerate a new one if needed.',
+      );
+    } finally {
+      setUnlocking(false);
+    }
+  };
 
   useEffect(() => {
     const handleVisibilityChange = () => {
@@ -331,8 +488,16 @@ export function ExamRunner({
         return;
       }
 
-      // Skip navigation shortcuts if modal open, Alt pressed, no questions, or typing inside input
-      if (showSubmitModal || activeWarning || e.altKey || totalQuestions === 0) return;
+      // Skip navigation shortcuts if modal/lock open, Alt pressed, no questions, or typing inside input
+      if (
+        showSubmitModal ||
+        activeWarning ||
+        violationLockRef.current !== null ||
+        e.altKey ||
+        totalQuestions === 0
+      ) {
+        return;
+      }
       const target = e.target as HTMLElement | null;
       if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
 
@@ -431,6 +596,8 @@ export function ExamRunner({
 
   const urgentTime = remainingMs <= 5 * 60 * 1000;
   const criticalTime = remainingMs <= 60 * 1000;
+  const isViolationLocked = violationLockExpiresAtMs !== null;
+  const blinkProgressRed = urgentTime || isViolationLocked;
 
   const filteredIndexes = orderedQuestions
     .map((q, idx) => ({ q, idx }))
@@ -442,6 +609,33 @@ export function ExamRunner({
 
   return (
     <div className="min-h-screen bg-white text-neutral-950 flex flex-col exam-protected">
+      {/* Floating 15-minute reminder notification from top of page */}
+      {show15MinReminder && !isViolationLocked && (
+        <div
+          className="fixed top-4 left-1/2 z-40 w-[calc(100%-2rem)] max-w-md animate-reminder-float bg-neutral-950 text-white border border-neutral-800 rounded-xl shadow-lg px-4 py-3.5 flex items-start justify-between gap-3"
+          role="status"
+          aria-live="polite"
+        >
+          <div className="flex items-start gap-2.5">
+            <Clock className="w-4 h-4 shrink-0 mt-0.5 text-white" />
+            <div className="text-xs leading-relaxed">
+              <p className="font-semibold text-white">15 minutes remaining</p>
+              <p className="text-neutral-300">
+                Please review your flagged and unanswered questions before auto-submit.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShow15MinReminder(false)}
+            className="text-neutral-400 hover:text-white rounded-md p-0.5 shrink-0"
+            aria-label="Dismiss reminder"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       {/* Pinned top examination header with Timer + Progress Bar */}
       <header className="sticky top-0 z-30 bg-white border-b border-neutral-200">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
@@ -474,7 +668,7 @@ export function ExamRunner({
           <div className="flex items-center gap-3 sm:gap-5 shrink-0">
             <span
               className={`inline-flex items-center gap-1.5 text-xs tabular-nums whitespace-nowrap ${
-                violationCount > 0 ? 'font-semibold text-neutral-950' : 'text-neutral-600'
+                violationCount > 0 ? 'font-semibold text-red-700' : 'text-neutral-600'
               }`}
               title="Tab-switch and focus violation strikes"
             >
@@ -485,10 +679,10 @@ export function ExamRunner({
 
             <div
               className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg font-mono text-sm font-semibold tabular-nums whitespace-nowrap ${
-                criticalTime
-                  ? 'bg-neutral-950 text-white'
+                criticalTime || isViolationLocked
+                  ? 'bg-red-600 text-white'
                   : urgentTime
-                    ? 'border border-neutral-950 text-neutral-950 bg-neutral-100'
+                    ? 'border border-red-600 text-red-700 bg-red-50'
                     : 'border border-neutral-200 text-neutral-950 bg-neutral-50'
               }`}
               aria-live="polite"
@@ -514,16 +708,34 @@ export function ExamRunner({
         </div>
 
         {/* Full-width progress bar showing answered vs remaining */}
-        <div className="border-t border-neutral-100 bg-neutral-50">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2 flex items-center justify-between gap-4 text-xs text-neutral-600">
+        <div
+          className={`border-t ${
+            blinkProgressRed ? 'border-red-200 bg-red-50' : 'border-neutral-100 bg-neutral-50'
+          }`}
+        >
+          <div
+            className={`max-w-7xl mx-auto px-4 sm:px-6 py-2 flex items-center justify-between gap-4 text-xs ${
+              blinkProgressRed ? 'text-red-700' : 'text-neutral-600'
+            }`}
+          >
             <div className="flex items-center gap-2 tabular-nums whitespace-nowrap">
-              <span className="font-medium text-neutral-950">{answeredCount} finished</span>
+              <span
+                className={`font-medium ${blinkProgressRed ? 'text-red-700' : 'text-neutral-950'}`}
+              >
+                {answeredCount} finished
+              </span>
               <span aria-hidden="true">·</span>
               <span>{remainingCount} left</span>
               <span className="hidden sm:inline" aria-hidden="true">
                 ·
               </span>
               <span className="hidden sm:inline">{totalQuestions} total</span>
+              {urgentTime && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-semibold text-red-700">Less than 5 min left</span>
+                </>
+              )}
             </div>
             <div className="flex items-center gap-3">
               {!preview && saveState === 'saving' && (
@@ -532,14 +744,20 @@ export function ExamRunner({
               {!preview && saveState === 'saved' && (
                 <span className="hidden sm:inline text-neutral-500">Saved</span>
               )}
-              <span className="font-mono font-medium text-neutral-950 tabular-nums">
+              <span
+                className={`font-mono font-medium tabular-nums ${
+                  blinkProgressRed ? 'text-red-700' : 'text-neutral-950'
+                }`}
+              >
                 {progressPct}%
               </span>
             </div>
           </div>
-          <div className="w-full h-1.5 bg-neutral-200">
+          <div className={`w-full h-1.5 ${blinkProgressRed ? 'bg-red-200' : 'bg-neutral-200'}`}>
             <div
-              className="h-full bg-neutral-950 transition-all duration-200"
+              className={`h-full transition-all duration-200 ${
+                blinkProgressRed ? 'bg-red-600 animate-progress-blink' : 'bg-neutral-950'
+              }`}
               style={{ width: `${progressPct}%` }}
             />
           </div>
@@ -919,6 +1137,87 @@ export function ExamRunner({
             >
               Return to Exam
             </button>
+          </div>
+        </div>
+      )}
+      {/* 5-Minute Focus Violation Grace Period Lock (Single-Use Instructor Override) */}
+      {isViolationLocked && (
+        <div
+          className="fixed inset-0 z-50 bg-red-950/95 text-white flex items-center justify-center p-6"
+          role="alertdialog"
+          aria-modal="true"
+        >
+          <div className="max-w-md w-full border border-red-400/50 rounded-xl bg-neutral-950 p-8">
+            <div className="flex items-center justify-between gap-3 text-xs font-mono uppercase tracking-wider text-red-400 mb-3 tabular-nums">
+              <span className="inline-flex items-center gap-2">
+                <ShieldAlert className="w-4 h-4 text-red-400" />
+                Violation Limit Exceeded ({violationCount}/{exam.maxViolations})
+              </span>
+              <span className="px-2.5 py-1 rounded-md bg-red-600 text-white font-semibold text-sm">
+                {formatRemainingTime(lockRemainingMs)}
+              </span>
+            </div>
+
+            <h3 className="text-2xl font-semibold tracking-tight text-white mb-2">
+              Paper Locked — Instructor Required
+            </h3>
+            <p className="text-sm text-neutral-300 leading-relaxed mb-6">
+              You have exceeded the focus violation limit. Your paper will be{' '}
+              <span className="text-white font-medium">submitted automatically</span> when the
+              5-minute countdown reaches <span className="font-mono text-white">00:00</span>. Call
+              your instructor to enter the one-time override code to continue.
+            </p>
+
+            <form onSubmit={(e) => void handleInstructorUnlock(e)} className="space-y-4">
+              <div>
+                <label
+                  htmlFor="override-code-input"
+                  className="block text-xs font-medium text-neutral-300 mb-1.5"
+                >
+                  Instructor Override Code (single-use)
+                </label>
+                <input
+                  id="override-code-input"
+                  type="password"
+                  autoFocus
+                  required
+                  value={overrideInput}
+                  onChange={(e) => {
+                    setOverrideInput(normalizeJoinCode(e.target.value));
+                    if (overrideError) setOverrideError('');
+                  }}
+                  placeholder="Enter override code"
+                  autoComplete="off"
+                  spellCheck={false}
+                  maxLength={12}
+                  className="w-full px-4 py-3 text-lg font-mono tracking-[0.22em] border border-red-400/60 rounded-lg bg-neutral-900 text-white placeholder:text-neutral-500 placeholder:tracking-normal placeholder:text-sm"
+                />
+              </div>
+
+              {overrideError && (
+                <p className="text-xs font-medium text-red-200 bg-red-950 border border-red-500 rounded-lg px-3 py-2">
+                  {overrideError}
+                </p>
+              )}
+
+              <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
+                <button
+                  type="submit"
+                  disabled={unlocking || overrideInput.length < 4}
+                  className="flex-1 py-2.5 px-4 text-sm font-medium bg-white text-neutral-950 hover:bg-neutral-200 disabled:bg-neutral-600 disabled:text-neutral-300 rounded-lg transition-colors whitespace-nowrap"
+                >
+                  {unlocking ? 'Verifying...' : 'Unlock Exam (1x)'}
+                </button>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => void finalizeExam('auto_submitted_violation')}
+                  className="py-2.5 px-4 text-sm font-medium bg-red-600 text-white hover:bg-red-700 disabled:bg-red-400 rounded-lg transition-colors whitespace-nowrap"
+                >
+                  Submit Now
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

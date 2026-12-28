@@ -54,11 +54,22 @@ export interface StartCodeDoc {
   createdAt?: Timestamp;
 }
 
+export interface OverrideCodeDoc {
+  ownerId: string;
+  used: boolean;
+  createdAt?: Timestamp;
+  usedAt?: Timestamp | null;
+  usedByStudentUid?: string | null;
+  usedByStudentName?: string | null;
+  usedExamId?: string | null;
+}
+
 export interface InstructorConfigDoc {
   ownerId: string;
   passwordHash: string;
   salt: string;
   startCode?: string;
+  overrideCode?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -126,6 +137,9 @@ export interface AttemptDoc {
   score?: number | null;
   maxScore?: number | null;
   gradedAt?: Timestamp | null;
+  violationLockExpiresAtMs?: number | null;
+  violationOverrideUsed?: boolean;
+  overrideCodeUsed?: string | null;
 }
 
 export interface EditableQuestionDraft {

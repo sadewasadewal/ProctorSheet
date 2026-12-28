@@ -22,6 +22,7 @@ import {
   type ExamDoc,
   type ExamStatus,
   type InstructorConfigDoc,
+  type OverrideCodeDoc,
   type QuestionDoc,
   type RoomCodeDoc,
   type RoomSlugDoc,
@@ -196,11 +197,20 @@ async function allocateUniqueStartCode(): Promise<string> {
   return generateJoinCode(5);
 }
 
+async function allocateUniqueOverrideCode(): Promise<string> {
+  for (let i = 0; i < 8; i++) {
+    const candidate = generateJoinCode(6);
+    const snap = await getDoc(doc(db, 'overrideCodes', candidate));
+    if (!snap.exists()) return candidate;
+  }
+  return generateJoinCode(8);
+}
+
 export async function setInstructorPassword(
   userId: string,
   newPassword: string,
   isUpdate: boolean,
-): Promise<string | undefined> {
+): Promise<{ startCode?: string; overrideCode?: string } | undefined> {
   const path = `instructorConfig/${userId}`;
   try {
     const salt = generateSalt();
@@ -215,12 +225,16 @@ export async function setInstructorPassword(
       await batch.commit();
       return undefined;
     } else {
-      const startCode = await allocateUniqueStartCode();
+      const [startCode, overrideCode] = await Promise.all([
+        allocateUniqueStartCode(),
+        allocateUniqueOverrideCode(),
+      ]);
       batch.set(doc(db, 'instructorConfig', userId), {
         ownerId: userId,
         passwordHash,
         salt,
         startCode,
+        overrideCode,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -228,11 +242,129 @@ export async function setInstructorPassword(
         ownerId: userId,
         createdAt: serverTimestamp(),
       });
+      batch.set(doc(db, 'overrideCodes', overrideCode), {
+        ownerId: userId,
+        used: false,
+        createdAt: serverTimestamp(),
+      });
       await batch.commit();
-      return startCode;
+      return { startCode, overrideCode };
     }
   } catch (error) {
     handleFirestoreError(error, isUpdate ? OperationType.UPDATE : OperationType.CREATE, path);
+  }
+}
+
+export async function ensureInstructorOverrideCode(userId: string): Promise<string> {
+  const path = `instructorConfig/${userId}`;
+  try {
+    const cfg = await getInstructorConfig(userId);
+    if (cfg?.overrideCode) return cfg.overrideCode;
+    const overrideCode = await allocateUniqueOverrideCode();
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'instructorConfig', userId), {
+      overrideCode,
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'overrideCodes', overrideCode), {
+      ownerId: userId,
+      used: false,
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
+    return overrideCode;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function getOverrideCodeStatus(code: string): Promise<OverrideCodeDoc | null> {
+  const clean = normalizeJoinCode(code);
+  if (clean.length < 4) return null;
+  const path = `overrideCodes/${clean}`;
+  try {
+    const snap = await getDoc(doc(db, 'overrideCodes', clean));
+    if (!snap.exists()) return null;
+    return snap.data() as OverrideCodeDoc;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function regenerateInstructorOverrideCode(
+  userId: string,
+  oldOverrideCode?: string,
+): Promise<string> {
+  const path = `instructorConfig/${userId}`;
+  try {
+    const nextCode = await allocateUniqueOverrideCode();
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'instructorConfig', userId), {
+      overrideCode: nextCode,
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'overrideCodes', nextCode), {
+      ownerId: userId,
+      used: false,
+      createdAt: serverTimestamp(),
+    });
+    if (oldOverrideCode && oldOverrideCode !== nextCode) {
+      batch.delete(doc(db, 'overrideCodes', oldOverrideCode));
+    }
+    await batch.commit();
+    return nextCode;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function unlockAttemptWithOverrideCode(
+  exam: ExamDoc,
+  attempt: AttemptDoc,
+  rawCode: string,
+  nextViolationLog: string[],
+): Promise<{ ok: boolean; reason?: string }> {
+  const clean = normalizeJoinCode(rawCode);
+  if (clean.length < 4) {
+    return { ok: false, reason: 'Enter the instructor override code.' };
+  }
+  const codePath = `overrideCodes/${clean}`;
+  try {
+    const codeSnap = await getDoc(doc(db, 'overrideCodes', clean));
+    if (!codeSnap.exists()) {
+      return { ok: false, reason: 'Invalid override code. Check with your instructor.' };
+    }
+    const data = codeSnap.data() as OverrideCodeDoc;
+    if (data.ownerId !== exam.ownerId) {
+      return { ok: false, reason: 'This override code does not belong to this instructor.' };
+    }
+    if (data.used) {
+      return {
+        ok: false,
+        reason: 'This override code has already been used and expired. Ask the instructor to regenerate a new code.',
+      };
+    }
+
+    const safeLog = nextViolationLog.slice(-LIMITS.MAX_VIOLATION_LOG);
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'overrideCodes', clean), {
+      used: true,
+      usedAt: serverTimestamp(),
+      usedByStudentUid: attempt.studentUid,
+      usedByStudentName: clampString(attempt.studentName, LIMITS.STUDENT_NAME_MAX),
+      usedExamId: exam.id,
+    });
+    batch.update(doc(db, 'exams', exam.id, 'attempts', attempt.studentUid), {
+      violationLockExpiresAtMs: null,
+      violationOverrideUsed: true,
+      overrideCodeUsed: clean,
+      violationLog: safeLog,
+      lastActiveAt: serverTimestamp(),
+    });
+    await batch.commit();
+    return { ok: true };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, codePath);
   }
 }
 
@@ -794,6 +926,8 @@ export async function startStudentAttempt(
         expiresAtMs,
         submittedAt: null,
         lastActiveAt: serverTimestamp(),
+        violationLockExpiresAtMs: null,
+        violationOverrideUsed: false,
       })
       .commit();
 
@@ -830,15 +964,20 @@ export async function recordAttemptViolation(
   studentUid: string,
   violationCount: number,
   violationLog: string[],
+  violationLockExpiresAtMs?: number | null,
 ): Promise<void> {
   const path = `exams/${examId}/attempts/${studentUid}`;
   try {
     const safeLog = violationLog.slice(-LIMITS.MAX_VIOLATION_LOG);
-    await updateDoc(doc(db, 'exams', examId, 'attempts', studentUid), {
+    const patch: Record<string, unknown> = {
       violationCount,
       violationLog: safeLog,
       lastActiveAt: serverTimestamp(),
-    });
+    };
+    if (violationLockExpiresAtMs !== undefined) {
+      patch.violationLockExpiresAtMs = violationLockExpiresAtMs;
+    }
+    await updateDoc(doc(db, 'exams', examId, 'attempts', studentUid), patch);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -863,6 +1002,7 @@ export async function submitStudentAttempt(
       answeredCount: Object.keys(payload.answers).length,
       violationCount: payload.violationCount,
       violationLog: payload.violationLog.slice(-LIMITS.MAX_VIOLATION_LOG),
+      violationLockExpiresAtMs: null,
       status: payload.status,
       submittedAt: serverTimestamp(),
       lastActiveAt: serverTimestamp(),

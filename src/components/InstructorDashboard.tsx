@@ -1,15 +1,19 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import type { User } from 'firebase/auth';
-import { ArrowRight, Check, Copy, KeyRound, Lock, Plus, RefreshCw, X } from 'lucide-react';
+import { doc, onSnapshot } from 'firebase/firestore';
+import { ArrowRight, Check, Copy, KeyRound, Lock, Plus, RefreshCw, ShieldAlert, X } from 'lucide-react';
+import { db } from '../firebase';
 import {
   createExam,
+  ensureInstructorOverrideCode,
   ensureInstructorStartCode,
   listInstructorExams,
+  regenerateInstructorOverrideCode,
   regenerateInstructorStartCode,
   setInstructorPassword,
   verifyInstructorPassword,
 } from '../services/examService';
-import { LIMITS, type ExamDoc } from '../types';
+import { LIMITS, type ExamDoc, type OverrideCodeDoc } from '../types';
 import { buildJoinLink, buildRoomSlugLink } from '../utils/exam';
 
 interface InstructorDashboardProps {
@@ -49,10 +53,17 @@ export function InstructorDashboard({
   const [copiedStartCode, setCopiedStartCode] = useState(false);
   const [regeneratingStartCode, setRegeneratingStartCode] = useState(false);
 
+  const [overrideCode, setOverrideCode] = useState('');
+  const [overrideStatus, setOverrideStatus] = useState<OverrideCodeDoc | null>(null);
+  const [copiedOverrideCode, setCopiedOverrideCode] = useState(false);
+  const [regeneratingOverrideCode, setRegeneratingOverrideCode] = useState(false);
+
   useEffect(() => {
     if (!user) {
       setExams([]);
       setStartCode('');
+      setOverrideCode('');
+      setOverrideStatus(null);
       return;
     }
     let cancelled = false;
@@ -60,11 +71,13 @@ export function InstructorDashboard({
     Promise.all([
       listInstructorExams(user.uid),
       ensureInstructorStartCode(user.uid).catch(() => ''),
+      ensureInstructorOverrideCode(user.uid).catch(() => ''),
     ])
-      .then(([list, code]) => {
+      .then(([list, code, ovCode]) => {
         if (!cancelled) {
           setExams(list);
           if (code) setStartCode(code);
+          if (ovCode) setOverrideCode(ovCode);
         }
       })
       .finally(() => {
@@ -74,6 +87,23 @@ export function InstructorDashboard({
       cancelled = true;
     };
   }, [user]);
+
+  useEffect(() => {
+    if (!overrideCode) {
+      setOverrideStatus(null);
+      return;
+    }
+    const unsub = onSnapshot(
+      doc(db, 'overrideCodes', overrideCode),
+      (snap) => {
+        setOverrideStatus(snap.exists() ? (snap.data() as OverrideCodeDoc) : null);
+      },
+      () => {
+        setOverrideStatus(null);
+      },
+    );
+    return unsub;
+  }, [overrideCode]);
 
   const handleCopyStartCode = async () => {
     if (!startCode) return;
@@ -94,6 +124,28 @@ export function InstructorDashboard({
       setStartCode(next);
     } finally {
       setRegeneratingStartCode(false);
+    }
+  };
+
+  const handleCopyOverrideCode = async () => {
+    if (!overrideCode) return;
+    try {
+      await navigator.clipboard.writeText(overrideCode);
+      setCopiedOverrideCode(true);
+      window.setTimeout(() => setCopiedOverrideCode(false), 1800);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleRegenerateOverrideCode = async () => {
+    if (!user) return;
+    setRegeneratingOverrideCode(true);
+    try {
+      const next = await regenerateInstructorOverrideCode(user.uid, overrideCode || undefined);
+      setOverrideCode(next);
+    } finally {
+      setRegeneratingOverrideCode(false);
     }
   };
 
@@ -239,42 +291,90 @@ export function InstructorDashboard({
         </div>
       </div>
 
-      {/* Shared Instructor Exam Start Code */}
-      {startCode && (
-        <section className="border border-neutral-200 rounded-xl bg-neutral-50 p-6 mb-8 flex flex-col sm:flex-row sm:items-center justify-between gap-5">
-          <div>
-            <p className="text-xs font-medium text-neutral-700 mb-1">
-              Shared Exam Start Code (same for every exam)
-            </p>
-            <p className="text-xs text-neutral-500 max-w-lg">
-              After students enter their name and details, they wait on the Start Code screen.
-              Announce this code when everyone is ready to begin together.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            <span className="px-4 py-2 font-mono text-lg font-semibold tracking-[0.22em] bg-white border border-neutral-300 rounded-lg text-neutral-950 tabular-nums">
-              {startCode}
-            </span>
-            <button
-              type="button"
-              onClick={() => void handleCopyStartCode()}
-              className="px-3.5 py-2.5 text-xs font-medium bg-neutral-950 text-white hover:bg-neutral-800 rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
-            >
-              {copiedStartCode ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-              {copiedStartCode ? 'Copied' : 'Copy'}
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleRegenerateStartCode()}
-              disabled={regeneratingStartCode}
-              className="px-3.5 py-2.5 text-xs font-medium border border-neutral-300 bg-white text-neutral-900 hover:border-neutral-950 disabled:opacity-50 rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
-              title="Generate a new shared start code"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${regeneratingStartCode ? 'animate-spin' : ''}`} />
-              Regenerate
-            </button>
-          </div>
-        </section>
+      {/* Shared Instructor Exam Start Code & Red Focus Violation Override Code */}
+      {(startCode || overrideCode) && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-8">
+          {startCode && (
+            <section className="border border-neutral-200 rounded-xl bg-neutral-50 p-5 flex flex-col justify-between gap-4">
+              <div>
+                <p className="text-xs font-medium text-neutral-700 mb-1">
+                  Shared Exam Start Code (same for every exam)
+                </p>
+                <p className="text-xs text-neutral-500">
+                  Announce this 4-character code once all students have entered their details and are
+                  waiting to begin.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="px-4 py-2 font-mono text-lg font-semibold tracking-[0.22em] bg-white border border-neutral-300 rounded-lg text-neutral-950 tabular-nums">
+                  {startCode}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyStartCode()}
+                  className="px-3.5 py-2.5 text-xs font-medium bg-neutral-950 text-white hover:bg-neutral-800 rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                >
+                  {copiedStartCode ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copiedStartCode ? 'Copied' : 'Copy'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleRegenerateStartCode()}
+                  disabled={regeneratingStartCode}
+                  className="px-3.5 py-2.5 text-xs font-medium border border-neutral-300 bg-white text-neutral-900 hover:border-neutral-950 disabled:opacity-50 rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                  title="Generate a new shared start code"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${regeneratingStartCode ? 'animate-spin' : ''}`} />
+                  Regenerate
+                </button>
+              </div>
+            </section>
+          )}
+
+          {overrideCode && (
+            <section className="border border-red-300 rounded-xl bg-red-50 p-5 flex flex-col justify-between gap-4">
+              <div>
+                <p className="text-xs font-semibold text-red-700 inline-flex items-center gap-1.5 mb-1">
+                  <ShieldAlert className="w-3.5 h-3.5" />
+                  Focus Violation Override Code (one-time use)
+                </p>
+                <p className="text-xs text-red-700/90">
+                  {overrideStatus?.used
+                    ? `Expired${overrideStatus.usedByStudentName ? ` — used by ${overrideStatus.usedByStudentName}` : ''}. Regenerate a new code before unlocking another candidate.`
+                    : 'Keep private. Unlocks a locked student during the 5-minute grace window. Expires immediately once used.'}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span
+                  className={`px-4 py-2 font-mono text-lg font-semibold tracking-[0.22em] bg-white border border-red-300 rounded-lg tabular-nums ${
+                    overrideStatus?.used ? 'text-red-400 line-through' : 'text-red-700'
+                  }`}
+                >
+                  {overrideCode}
+                </span>
+                <button
+                  type="button"
+                  disabled={Boolean(overrideStatus?.used)}
+                  onClick={() => void handleCopyOverrideCode()}
+                  className="px-3.5 py-2.5 text-xs font-medium bg-red-600 text-white hover:bg-red-700 disabled:bg-red-300 rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                >
+                  {copiedOverrideCode ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copiedOverrideCode ? 'Copied' : 'Copy'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleRegenerateOverrideCode()}
+                  disabled={regeneratingOverrideCode}
+                  className="px-3.5 py-2.5 text-xs font-medium border border-red-300 bg-white text-red-700 hover:border-red-700 disabled:opacity-50 rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                  title="Generate a fresh single-use override code"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${regeneratingOverrideCode ? 'animate-spin' : ''}`} />
+                  Regenerate
+                </button>
+              </div>
+            </section>
+          )}
+        </div>
       )}
 
       {loading ? (

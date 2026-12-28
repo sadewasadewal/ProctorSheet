@@ -281,6 +281,16 @@
         "gradedAt": {
           "type": "string",
           "format": "date-time"
+        },
+        "violationLockExpiresAtMs": {
+          "type": "number"
+        },
+        "violationOverrideUsed": {
+          "type": "boolean"
+        },
+        "overrideCodeUsed": {
+          "type": "string",
+          "maxLength": 12
         }
       },
       "required": [
@@ -331,6 +341,12 @@
           "maxLength": 12,
           "pattern": "^[A-Z0-9]+$"
         },
+        "overrideCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 12,
+          "pattern": "^[A-Z0-9]+$"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -341,6 +357,43 @@
         }
       },
       "required": ["ownerId", "passwordHash", "salt", "createdAt", "updatedAt"]
+    },
+    "OverrideCode": {
+      "title": "OverrideCode",
+      "description": "Single-use instructor code to unlock a candidate during the 5-minute focus-violation grace period.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "used": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "usedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "usedByStudentUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "usedByStudentName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "usedExamId": {
+          "type": "string",
+          "maxLength": 128
+        }
+      },
+      "required": ["ownerId", "used", "createdAt"]
     },
     "StartCode": {
       "title": "StartCode",
@@ -407,6 +460,10 @@
     "/startCodes/{startCode}": {
       "schema": { "$ref": "StartCode" },
       "description": "Exact-match shared instructor start code lookup documents for the student waiting room."
+    },
+    "/overrideCodes/{overrideCode}": {
+      "schema": { "$ref": "OverrideCode" },
+      "description": "Single-use instructor override codes for unlocking a focus-violation grace lock."
     },
     "/roomSlugs/{slug}": {
       "schema": { "$ref": "RoomSlug" },
