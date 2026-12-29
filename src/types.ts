@@ -155,7 +155,7 @@ export type AppView =
   | { name: 'landing' }
   | { name: 'join'; prefillCode?: string; prefillSlug?: string; standalone?: boolean }
   | { name: 'instructor' }
-  | { name: 'studio'; examId: string; tab?: 'questions' | 'settings' | 'monitor' | 'analytics' }
+  | { name: 'studio'; examId: string; tab?: 'questions' | 'chat' | 'settings' | 'monitor' | 'analytics' }
   | {
       name: 'exam';
       exam: ExamDoc;

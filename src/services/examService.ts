@@ -871,6 +871,101 @@ export async function loadSampleQuestions(
   }
 }
 
+export async function saveQuestionsBatch(
+  exam: ExamDoc,
+  drafts: EditableQuestionDraft[],
+  existingQuestions: QuestionDoc[],
+  mode: 'append' | 'replace',
+): Promise<number> {
+  const path = `exams/${exam.id}/questions`;
+  try {
+    const cleaned = drafts
+      .map((d) => {
+        const prompt = clampString(d.prompt, LIMITS.PROMPT_MAX);
+        const options = d.options
+          .map((o) => clampString(o, LIMITS.OPTION_MAX_LEN))
+          .filter((o) => o.length > 0)
+          .slice(0, LIMITS.OPTIONS_MAX);
+        if (!prompt || options.length < LIMITS.OPTIONS_MIN) return null;
+        return {
+          prompt,
+          options,
+          correctIndex: clampNumber(d.correctIndex, 0, options.length - 1),
+          points: clampNumber(d.points, 1, 100),
+          explanation: clampString(d.explanation, LIMITS.EXPLANATION_MAX),
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null);
+
+    if (cleaned.length === 0) {
+      throw new Error('No valid MCQ questions to save.');
+    }
+
+    const startOrder = mode === 'replace' ? 0 : existingQuestions.length;
+    const capacity = Math.max(0, LIMITS.MAX_QUESTIONS - startOrder);
+    const toInsert = cleaned.slice(0, capacity);
+
+    if (toInsert.length === 0) {
+      throw new Error(`This exam already has the maximum of ${LIMITS.MAX_QUESTIONS} questions.`);
+    }
+
+    const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+
+    if (mode === 'replace') {
+      for (const q of existingQuestions) {
+        ops.push((b) => {
+          b.delete(doc(db, 'exams', exam.id, 'questions', q.id));
+          b.delete(doc(db, 'exams', exam.id, 'answerKeys', q.id));
+        });
+      }
+    }
+
+    toInsert.forEach((item, idx) => {
+      const qid = generateId('q', 14);
+      ops.push((b) => {
+        b.set(doc(db, 'exams', exam.id, 'questions', qid), {
+          examId: exam.id,
+          ownerId: exam.ownerId,
+          prompt: item.prompt,
+          options: item.options,
+          points: item.points,
+          order: startOrder + idx,
+          updatedAt: serverTimestamp(),
+        });
+        b.set(doc(db, 'exams', exam.id, 'answerKeys', qid), {
+          examId: exam.id,
+          ownerId: exam.ownerId,
+          correctIndex: item.correctIndex,
+          explanation: item.explanation,
+          updatedAt: serverTimestamp(),
+        });
+      });
+    });
+
+    const finalCount = startOrder + toInsert.length;
+
+    // Commit in chunks of 180 items (~360 writes) to stay safely under Firestore's 500-op batch limit
+    const CHUNK = 180;
+    for (let i = 0; i < ops.length; i += CHUNK) {
+      const batch = writeBatch(db);
+      for (const applyOp of ops.slice(i, i + CHUNK)) {
+        applyOp(batch);
+      }
+      if (i + CHUNK >= ops.length) {
+        batch.update(doc(db, 'exams', exam.id), {
+          questionCount: finalCount,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+
+    return toInsert.length;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
 export async function getStudentAttempt(
   examId: string,
   studentUid: string,

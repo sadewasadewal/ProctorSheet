@@ -7,6 +7,7 @@ import {
   Pencil,
   Plus,
   Shuffle,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -30,6 +31,7 @@ interface QuestionsTabProps {
   questions: QuestionDoc[];
   answerKeys: Record<string, AnswerKeyDoc>;
   onRefresh: () => Promise<void>;
+  onOpenChat?: () => void;
 }
 
 const emptyDraft = (): EditableQuestionDraft => ({
@@ -40,7 +42,13 @@ const emptyDraft = (): EditableQuestionDraft => ({
   explanation: '',
 });
 
-export function QuestionsTab({ exam, questions, answerKeys, onRefresh }: QuestionsTabProps) {
+export function QuestionsTab({
+  exam,
+  questions,
+  answerKeys,
+  onRefresh,
+  onOpenChat,
+}: QuestionsTabProps) {
   const [editing, setEditing] = useState<EditableQuestionDraft | null>(null);
   const [saving, setSaving] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -196,6 +204,16 @@ export function QuestionsTab({ exam, questions, answerKeys, onRefresh }: Questio
             <FilePlus2 className="w-3.5 h-3.5" />
             {loadingSample ? 'Adding...' : 'Add 10 Sample MCQs'}
           </button>
+          {onOpenChat && (
+            <button
+              type="button"
+              onClick={onOpenChat}
+              className="px-3.5 py-2 text-xs font-medium border border-neutral-300 text-neutral-900 hover:border-neutral-950 rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              AI Paper Chat
+            </button>
+          )}
           <button
             type="button"
             onClick={openNew}
@@ -379,10 +397,24 @@ export function QuestionsTab({ exam, questions, answerKeys, onRefresh }: Questio
             away.
           </p>
           <div className="flex flex-wrap items-center justify-center gap-3">
+            {onOpenChat && (
+              <button
+                type="button"
+                onClick={onOpenChat}
+                className="px-5 py-2.5 text-sm font-medium bg-neutral-950 text-white hover:bg-neutral-800 rounded-lg inline-flex items-center gap-2"
+              >
+                <Sparkles className="w-4 h-4" />
+                Build with AI Chat
+              </button>
+            )}
             <button
               type="button"
               onClick={openNew}
-              className="px-5 py-2.5 text-sm font-medium bg-neutral-950 text-white hover:bg-neutral-800 rounded-lg"
+              className={`px-5 py-2.5 text-sm font-medium rounded-lg ${
+                onOpenChat
+                  ? 'border border-neutral-300 bg-white text-neutral-950 hover:border-neutral-950'
+                  : 'bg-neutral-950 text-white hover:bg-neutral-800'
+              }`}
             >
               Add First Question
             </button>

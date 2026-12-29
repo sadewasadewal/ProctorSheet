@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import type { User } from 'firebase/auth';
 import { doc, onSnapshot } from 'firebase/firestore';
-import { ArrowRight, Check, Copy, KeyRound, Lock, Plus, RefreshCw, ShieldAlert, X } from 'lucide-react';
+import { ArrowRight, Check, Copy, KeyRound, Lock, Plus, RefreshCw, ShieldAlert, Sparkles, X } from 'lucide-react';
 import { db } from '../firebase';
 import {
   createExam,
@@ -15,12 +15,13 @@ import {
 } from '../services/examService';
 import { LIMITS, type ExamDoc, type OverrideCodeDoc } from '../types';
 import { buildJoinLink, buildRoomSlugLink } from '../utils/exam';
+import { AiPaperChat } from './studio/AiPaperChat';
 
 interface InstructorDashboardProps {
   user: User | null;
   onRequireSignIn: () => Promise<User | null>;
   onLockConsole: () => void;
-  onOpenExam: (examId: string, tab?: 'questions' | 'settings' | 'monitor' | 'analytics') => void;
+  onOpenExam: (examId: string, tab?: 'questions' | 'chat' | 'settings' | 'monitor' | 'analytics') => void;
 }
 
 export function InstructorDashboard({
@@ -34,6 +35,7 @@ export function InstructorDashboard({
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const [showCreate, setShowCreate] = useState(false);
+  const [showAiChat, setShowAiChat] = useState(false);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [durationMinutes, setDurationMinutes] = useState(30);
@@ -282,6 +284,14 @@ export function InstructorDashboard({
           </button>
           <button
             type="button"
+            onClick={() => setShowAiChat(true)}
+            className="px-4 py-2.5 text-sm font-medium border border-neutral-950 text-neutral-950 bg-white hover:bg-neutral-100 rounded-lg inline-flex items-center gap-2 transition-colors whitespace-nowrap"
+          >
+            <Sparkles className="w-4 h-4" />
+            AI Paper Chat
+          </button>
+          <button
+            type="button"
             onClick={() => setShowCreate(true)}
             className="px-5 py-2.5 text-sm font-medium bg-neutral-950 text-white hover:bg-neutral-800 rounded-lg inline-flex items-center gap-2 transition-colors whitespace-nowrap"
           >
@@ -473,6 +483,28 @@ export function InstructorDashboard({
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {/* AI Exam Paper Builder Chat Modal */}
+      {showAiChat && (
+        <div
+          className="fixed inset-0 z-50 bg-neutral-950/60 overflow-y-auto p-4 sm:p-6 flex items-start justify-center"
+          role="dialog"
+          aria-modal="true"
+          aria-label="AI Exam Paper Chat"
+        >
+          <div className="bg-white border border-neutral-950 rounded-2xl w-full max-w-6xl p-4 sm:p-6 my-4 shadow-xl">
+            <AiPaperChat
+              mode="create"
+              ownerUid={user.uid}
+              onClose={() => setShowAiChat(false)}
+              onExamCreated={(examId) => {
+                setShowAiChat(false);
+                onOpenExam(examId, 'questions');
+              }}
+            />
+          </div>
         </div>
       )}
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
-import { ArrowLeft, Check, Copy, Play } from 'lucide-react';
+import { ArrowLeft, Check, Copy, Play, Sparkles } from 'lucide-react';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   fetchExamAnswerKeys,
@@ -9,6 +9,7 @@ import {
 } from '../services/examService';
 import type { AnswerKeyDoc, AttemptDoc, ExamDoc, QuestionDoc } from '../types';
 import { buildJoinLink, buildRoomSlugLink, seededShuffle } from '../utils/exam';
+import { AiPaperChat } from './studio/AiPaperChat';
 import { AnalyticsTab } from './studio/AnalyticsTab';
 import { LiveMonitorTab } from './studio/LiveMonitorTab';
 import { QuestionsTab } from './studio/QuestionsTab';
@@ -16,7 +17,7 @@ import { SettingsTab } from './studio/SettingsTab';
 
 interface ExamStudioProps {
   examId: string;
-  initialTab?: 'questions' | 'settings' | 'monitor' | 'analytics';
+  initialTab?: 'questions' | 'chat' | 'settings' | 'monitor' | 'analytics';
   ownerUid: string;
   onBack: () => void;
   onPreviewExam: (exam: ExamDoc, questions: QuestionDoc[], attempt: AttemptDoc) => void;
@@ -29,7 +30,7 @@ export function ExamStudio({
   onBack,
   onPreviewExam,
 }: ExamStudioProps) {
-  const [tab, setTab] = useState<'questions' | 'settings' | 'monitor' | 'analytics'>(initialTab);
+  const [tab, setTab] = useState<'questions' | 'chat' | 'settings' | 'monitor' | 'analytics'>(initialTab);
   const [exam, setExam] = useState<ExamDoc | null>(null);
   const [questions, setQuestions] = useState<QuestionDoc[]>([]);
   const [answerKeys, setAnswerKeys] = useState<Record<string, AnswerKeyDoc>>({});
@@ -221,21 +222,27 @@ export function ExamStudio({
         {(
           [
             { id: 'questions', label: `Questions (${questions.length})` },
+            { id: 'chat', label: 'AI Paper Chat', icon: true },
             { id: 'monitor', label: `Live Monitor (${attempts.length})` },
             { id: 'settings', label: 'Settings & Link' },
             { id: 'analytics', label: 'Analytics' },
-          ] as const
+          ] as ReadonlyArray<{
+            id: 'questions' | 'chat' | 'settings' | 'monitor' | 'analytics';
+            label: string;
+            icon?: boolean;
+          }>
         ).map((item) => (
           <button
             key={item.id}
             type="button"
             onClick={() => setTab(item.id)}
-            className={`py-3.5 text-sm whitespace-nowrap shrink-0 border-b-2 transition-colors tabular-nums ${
+            className={`py-3.5 text-sm whitespace-nowrap shrink-0 border-b-2 transition-colors tabular-nums inline-flex items-center gap-1.5 ${
               tab === item.id
                 ? 'border-neutral-950 text-neutral-950 font-medium'
                 : 'border-transparent text-neutral-500 hover:text-neutral-950'
             }`}
           >
+            {item.icon && <Sparkles className="w-3.5 h-3.5" />}
             {item.label}
           </button>
         ))}
@@ -247,6 +254,18 @@ export function ExamStudio({
           questions={questions}
           answerKeys={answerKeys}
           onRefresh={loadData}
+          onOpenChat={() => setTab('chat')}
+        />
+      )}
+      {tab === 'chat' && (
+        <AiPaperChat
+          mode="studio"
+          exam={exam}
+          existingQuestions={questions}
+          onSavedToExam={async () => {
+            await loadData();
+            setTab('questions');
+          }}
         />
       )}
       {tab === 'monitor' && (
