@@ -1,4 +1,11 @@
-import type { AnswerKeyDoc, AttemptDoc, AttemptStatus, ExamDoc, QuestionDoc } from '../types';
+import type {
+  AnswerKeyDoc,
+  AttemptDoc,
+  AttemptStatus,
+  ExamDoc,
+  ExamStatus,
+  QuestionDoc,
+} from '../types';
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const ID_CHARS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
@@ -91,12 +98,52 @@ export function formatRemainingTime(ms: number): string {
 }
 
 export function formatClockTime(date: Date = new Date()): string {
-  return date.toLocaleTimeString([], {
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return new Intl.DateTimeFormat(undefined, {
     hour: '2-digit',
     minute: '2-digit',
     second: '2-digit',
-    hour12: false,
-  });
+    timeZone,
+  }).format(date);
+}
+
+export function formatLocalDateTime(
+  value: Date | number | { toDate: () => Date } | null | undefined,
+): string {
+  if (value === null || value === undefined) return '';
+  let date: Date;
+  if (value instanceof Date) {
+    date = value;
+  } else if (typeof value === 'number') {
+    date = new Date(value);
+  } else if (typeof value.toDate === 'function') {
+    date = value.toDate();
+  } else {
+    return '';
+  }
+  if (Number.isNaN(date.getTime())) return '';
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return new Intl.DateTimeFormat(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    timeZone,
+    timeZoneName: 'short',
+  }).format(date);
+}
+
+export function formatExamStatus(status: ExamStatus): string {
+  switch (status) {
+    case 'draft':
+      return 'Locked';
+    case 'open':
+      return 'Open';
+    case 'closed':
+      return 'Closed';
+  }
 }
 
 export function buildJoinLink(joinCode: string): string {
@@ -225,8 +272,8 @@ export function exportAttemptsToCsv(
         ? { score: a.score, maxScore: a.maxScore }
         : computeAttemptScore(a, questions, answerKeys);
     const pct = computed.maxScore > 0 ? Math.round((computed.score / computed.maxScore) * 100) : 0;
-    const started = a.startedAt ? a.startedAt.toDate().toISOString() : '';
-    const submitted = a.submittedAt ? a.submittedAt.toDate().toISOString() : '';
+    const started = formatLocalDateTime(a.startedAt);
+    const submitted = formatLocalDateTime(a.submittedAt);
     return [
       a.studentName,
       a.studentCode,
@@ -249,6 +296,89 @@ export function exportAttemptsToCsv(
   const link = document.createElement('a');
   link.href = url;
   link.download = `${exam.joinCode}-results.csv`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+export function downloadCandidateReviewCsv(
+  exam: ExamDoc,
+  attempt: AttemptDoc,
+  questions: QuestionDoc[],
+  answerKeys: Record<string, AnswerKeyDoc>,
+): void {
+  const escapeCsv = (val: unknown): string => {
+    let str = String(val ?? '');
+    if (/^[=+\-@\t\r]/.test(str)) {
+      str = `'${str}`;
+    }
+    if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+  };
+
+  const computed =
+    attempt.score !== undefined &&
+    attempt.score !== null &&
+    attempt.maxScore !== undefined &&
+    attempt.maxScore !== null
+      ? { score: attempt.score, maxScore: attempt.maxScore }
+      : computeAttemptScore(attempt, questions, answerKeys);
+  const pct = computed.maxScore > 0 ? Math.round((computed.score / computed.maxScore) * 100) : 0;
+
+  const metaRows = [
+    ['Exam', exam.title],
+    ['Candidate', attempt.studentName],
+    ['Candidate ID', attempt.studentCode || '-'],
+    ['Total Marks', `${computed.score} / ${computed.maxScore} (${pct}%)`],
+    ['Started At', formatLocalDateTime(attempt.startedAt)],
+    ['Submitted At', formatLocalDateTime(attempt.submittedAt)],
+    [''],
+  ].map((row) => row.map(escapeCsv).join(','));
+
+  const headers = [
+    'No.',
+    'Question',
+    'Your Answer',
+    'Correct Answer',
+    'Result',
+    'Marks Earned',
+    'Max Marks',
+    'Explanation',
+  ];
+
+  const rows = questions.map((q, idx) => {
+    const picked = attempt.answers[q.id];
+    const key = answerKeys[q.id];
+    const isCorrect = picked !== undefined && key !== undefined && picked === key.correctIndex;
+    const earned = isCorrect ? q.points : 0;
+    const resultLabel = picked === undefined ? 'Unanswered' : isCorrect ? 'Correct' : 'Incorrect';
+    return [
+      idx + 1,
+      q.prompt,
+      picked !== undefined ? `${optionLetter(picked)}. ${q.options[picked] ?? ''}` : 'No answer',
+      key !== undefined ? `${optionLetter(key.correctIndex)}. ${q.options[key.correctIndex] ?? ''}` : '-',
+      resultLabel,
+      earned,
+      q.points,
+      key?.explanation ?? '',
+    ].map(escapeCsv);
+  });
+
+  const csv = [
+    ...metaRows,
+    headers.map(escapeCsv).join(','),
+    ...rows.map((r) => r.join(',')),
+  ].join('\n');
+
+  const safeStudent = attempt.studentName.replace(/[^a-zA-Z0-9_-]+/g, '-').slice(0, 32) || 'candidate';
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `${exam.joinCode}-${safeStudent}-answers.csv`;
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);

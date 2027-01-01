@@ -14,7 +14,7 @@ import {
   verifyInstructorPassword,
 } from '../services/examService';
 import { LIMITS, type ExamDoc, type OverrideCodeDoc } from '../types';
-import { buildJoinLink, buildRoomSlugLink } from '../utils/exam';
+import { buildJoinLink, buildRoomSlugLink, formatExamStatus } from '../utils/exam';
 import { AiPaperChat } from './studio/AiPaperChat';
 
 interface InstructorDashboardProps {
@@ -285,10 +285,11 @@ export function InstructorDashboard({
           <button
             type="button"
             onClick={() => setShowAiChat(true)}
-            className="px-4 py-2.5 text-sm font-medium border border-neutral-950 text-neutral-950 bg-white hover:bg-neutral-100 rounded-lg inline-flex items-center gap-2 transition-colors whitespace-nowrap"
+            title="AI Paper Chat"
+            aria-label="AI Paper Chat"
+            className="w-10 h-10 border border-neutral-950 text-neutral-950 bg-white hover:bg-neutral-100 rounded-lg inline-flex items-center justify-center transition-colors shrink-0"
           >
             <Sparkles className="w-4 h-4" />
-            AI Paper Chat
           </button>
           <button
             type="button"
@@ -421,7 +422,7 @@ export function InstructorDashboard({
                     </>
                   )}
                   <span aria-hidden="true">·</span>
-                  <span className="capitalize">{exam.status}</span>
+                  <span>{formatExamStatus(exam.status)}</span>
                   <span aria-hidden="true">·</span>
                   <span>
                     {exam.questionCount} {exam.questionCount === 1 ? 'question' : 'questions'}

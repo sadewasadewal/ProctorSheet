@@ -8,7 +8,7 @@ import {
   getExamById,
 } from '../services/examService';
 import type { AnswerKeyDoc, AttemptDoc, ExamDoc, QuestionDoc } from '../types';
-import { buildJoinLink, buildRoomSlugLink, seededShuffle } from '../utils/exam';
+import { buildJoinLink, buildRoomSlugLink, formatExamStatus, seededShuffle } from '../utils/exam';
 import { AiPaperChat } from './studio/AiPaperChat';
 import { AnalyticsTab } from './studio/AnalyticsTab';
 import { LiveMonitorTab } from './studio/LiveMonitorTab';
@@ -183,7 +183,7 @@ export function ExamStudio({
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-neutral-500 mb-2 tabular-nums">
             <span className="font-mono font-semibold text-neutral-950">{exam.joinCode}</span>
             <span aria-hidden="true">·</span>
-            <span className="capitalize">{exam.status}</span>
+            <span>{formatExamStatus(exam.status)}</span>
             <span aria-hidden="true">·</span>
             <span>{exam.durationMinutes} min</span>
             <span aria-hidden="true">·</span>
@@ -236,14 +236,17 @@ export function ExamStudio({
             key={item.id}
             type="button"
             onClick={() => setTab(item.id)}
-            className={`py-3.5 text-sm whitespace-nowrap shrink-0 border-b-2 transition-colors tabular-nums inline-flex items-center gap-1.5 ${
+            title={item.icon ? item.label : undefined}
+            aria-label={item.icon ? item.label : undefined}
+            className={`py-3.5 text-sm whitespace-nowrap shrink-0 border-b-2 transition-colors tabular-nums inline-flex items-center justify-center ${
+              item.icon ? 'px-2' : ''
+            } ${
               tab === item.id
                 ? 'border-neutral-950 text-neutral-950 font-medium'
                 : 'border-transparent text-neutral-500 hover:text-neutral-950'
             }`}
           >
-            {item.icon && <Sparkles className="w-3.5 h-3.5" />}
-            {item.label}
+            {item.icon ? <Sparkles className="w-4 h-4" /> : item.label}
           </button>
         ))}
       </div>

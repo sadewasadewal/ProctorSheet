@@ -71,8 +71,11 @@ export function StudentJoinFlow({
       .then((found) => {
         if (cancelled) return;
         if (found) {
-          setSlugTitle(found.exam.title);
-          setSlugExamId(found.exam.id);
+          setSlugTitle(found.exam?.title ?? found.roomSlug.title);
+          setSlugExamId(found.roomSlug.examId);
+          if (found.locked || found.exam?.status === 'draft') {
+            setLookupError('Exam locked. Please wait for your instructor to open this room.');
+          }
         } else {
           setLookupError(
             `No exam room was found for "${prefillSlug}". Check the link or enter your room code.`,
@@ -95,7 +98,7 @@ export function StudentJoinFlow({
 
   const processFoundExam = async (foundExam: ExamDoc) => {
     if (foundExam.status === 'draft') {
-      setLookupError('This exam room is still in draft mode and not open yet.');
+      setLookupError('Exam locked. Please wait for your instructor to open this room.');
       return;
     }
 
@@ -143,9 +146,13 @@ export function StudentJoinFlow({
           setLookupError(`No exam room was found for "${prefillSlug}". Check your link.`);
           return;
         }
-        expectedExamId = slugFound.exam.id;
-        setSlugExamId(slugFound.exam.id);
-        setSlugTitle(slugFound.exam.title);
+        expectedExamId = slugFound.roomSlug.examId;
+        setSlugExamId(slugFound.roomSlug.examId);
+        setSlugTitle(slugFound.exam?.title ?? slugFound.roomSlug.title);
+        if (slugFound.locked || slugFound.exam?.status === 'draft') {
+          setLookupError('Exam locked. Please wait for your instructor to open this room.');
+          return;
+        }
       }
 
       const found = await getExamByJoinCode(clean);
@@ -153,10 +160,14 @@ export function StudentJoinFlow({
         setLookupError('No exam room was found for that code. Double-check and try again.');
         return;
       }
-      if (expectedExamId && found.exam.id !== expectedExamId) {
+      if (expectedExamId && found.roomCode.examId !== expectedExamId) {
         setLookupError(
           'That room code does not match this exam room. Please check the code and try again.',
         );
+        return;
+      }
+      if (found.locked || !found.exam || found.exam.status === 'draft') {
+        setLookupError('Exam locked. Please wait for your instructor to open this room.');
         return;
       }
       await processFoundExam(found.exam);

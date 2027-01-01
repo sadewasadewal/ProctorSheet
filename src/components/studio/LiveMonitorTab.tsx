@@ -17,6 +17,7 @@ import {
   computeAttemptScore,
   exportAttemptsToCsv,
   formatAttemptStatus,
+  formatLocalDateTime,
   formatRemainingTime,
   optionLetter,
 } from '../../utils/exam';
@@ -331,6 +332,12 @@ export function LiveMonitorTab({
                   {inspecting.studentCode ? `${inspecting.studentCode} · ` : ''}
                   {formatAttemptStatus(inspecting.status)} · {inspecting.violationCount}/
                   {exam.maxViolations} violations
+                </p>
+                <p className="text-[11px] font-mono text-neutral-500 mt-1 tabular-nums">
+                  Started: {formatLocalDateTime(inspecting.startedAt) || '—'}
+                  {inspecting.submittedAt
+                    ? ` · Ended: ${formatLocalDateTime(inspecting.submittedAt)}`
+                    : ''}
                 </p>
               </div>
               <button

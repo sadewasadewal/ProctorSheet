@@ -208,10 +208,11 @@ export function QuestionsTab({
             <button
               type="button"
               onClick={onOpenChat}
-              className="px-3.5 py-2 text-xs font-medium border border-neutral-300 text-neutral-900 hover:border-neutral-950 rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+              title="AI Paper Chat"
+              aria-label="AI Paper Chat"
+              className="w-8 h-8 border border-neutral-300 text-neutral-900 hover:border-neutral-950 rounded-lg inline-flex items-center justify-center transition-colors shrink-0"
             >
               <Sparkles className="w-3.5 h-3.5" />
-              AI Paper Chat
             </button>
           )}
           <button
@@ -401,10 +402,11 @@ export function QuestionsTab({
               <button
                 type="button"
                 onClick={onOpenChat}
-                className="px-5 py-2.5 text-sm font-medium bg-neutral-950 text-white hover:bg-neutral-800 rounded-lg inline-flex items-center gap-2"
+                title="AI Paper Chat"
+                aria-label="AI Paper Chat"
+                className="w-10 h-10 bg-neutral-950 text-white hover:bg-neutral-800 rounded-lg inline-flex items-center justify-center shrink-0"
               >
                 <Sparkles className="w-4 h-4" />
-                Build with AI Chat
               </button>
             )}
             <button

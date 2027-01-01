@@ -89,6 +89,7 @@ export interface ExamDoc {
   autoSubmitOnMaxViolations: boolean;
   requireFullscreen: boolean;
   resultsPublished: boolean;
+  allowAnswerReview?: boolean;
   questionCount: number;
   maxStudents: number;
   createdAt?: Timestamp;

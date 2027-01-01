@@ -91,7 +91,7 @@ export async function getExamById(examId: string): Promise<ExamDoc | null> {
 
 export async function getExamByJoinCode(
   rawCode: string,
-): Promise<{ roomCode: RoomCodeDoc; exam: ExamDoc } | null> {
+): Promise<{ roomCode: RoomCodeDoc; exam: ExamDoc | null; locked?: boolean } | null> {
   const code = normalizeJoinCode(rawCode);
   if (code.length < 4) return null;
   const codePath = `roomCodes/${code}`;
@@ -99,9 +99,19 @@ export async function getExamByJoinCode(
     const codeSnap = await getDoc(doc(db, 'roomCodes', code));
     if (!codeSnap.exists()) return null;
     const roomCode = codeSnap.data() as RoomCodeDoc;
-    const exam = await getExamById(roomCode.examId);
-    if (!exam) return null;
-    return { roomCode, exam };
+    try {
+      const exam = await getExamById(roomCode.examId);
+      if (!exam) return roomCode.isOpen ? null : { roomCode, exam: null, locked: true };
+      if (exam.status === 'draft') {
+        return { roomCode, exam, locked: true };
+      }
+      return { roomCode, exam, locked: false };
+    } catch (err) {
+      if (!roomCode.isOpen) {
+        return { roomCode, exam: null, locked: true };
+      }
+      throw err;
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, codePath);
   }
@@ -109,7 +119,7 @@ export async function getExamByJoinCode(
 
 export async function getExamByRoomSlug(
   rawSlug: string,
-): Promise<{ roomSlug: RoomSlugDoc; exam: ExamDoc } | null> {
+): Promise<{ roomSlug: RoomSlugDoc; exam: ExamDoc | null; locked?: boolean } | null> {
   const slug = normalizeSlug(rawSlug);
   if (!isValidSlugFormat(slug)) return null;
   const slugPath = `roomSlugs/${slug}`;
@@ -117,9 +127,19 @@ export async function getExamByRoomSlug(
     const snap = await getDoc(doc(db, 'roomSlugs', slug));
     if (!snap.exists()) return null;
     const roomSlug = snap.data() as RoomSlugDoc;
-    const exam = await getExamById(roomSlug.examId);
-    if (!exam) return null;
-    return { roomSlug, exam };
+    try {
+      const exam = await getExamById(roomSlug.examId);
+      if (!exam) return roomSlug.isOpen ? null : { roomSlug, exam: null, locked: true };
+      if (exam.status === 'draft') {
+        return { roomSlug, exam, locked: true };
+      }
+      return { roomSlug, exam, locked: false };
+    } catch (err) {
+      if (!roomSlug.isOpen) {
+        return { roomSlug, exam: null, locked: true };
+      }
+      throw err;
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, slugPath);
   }
@@ -491,6 +511,7 @@ export async function createExam(
       autoSubmitOnMaxViolations: true,
       requireFullscreen: false,
       resultsPublished: false,
+      allowAnswerReview: false,
       questionCount: 0,
       maxStudents,
       createdAt: serverTimestamp(),
@@ -531,6 +552,7 @@ export async function updateExamSettings(
     autoSubmitOnMaxViolations: boolean;
     requireFullscreen: boolean;
     resultsPublished: boolean;
+    allowAnswerReview: boolean;
     maxStudents: number;
   }>,
 ): Promise<void> {
@@ -575,6 +597,7 @@ export async function updateExamSettings(
         patch.autoSubmitOnMaxViolations ?? exam.autoSubmitOnMaxViolations,
       requireFullscreen: patch.requireFullscreen ?? exam.requireFullscreen,
       resultsPublished: patch.resultsPublished ?? exam.resultsPublished,
+      allowAnswerReview: patch.allowAnswerReview ?? exam.allowAnswerReview ?? false,
       maxStudents: nextMaxStudents,
       updatedAt: serverTimestamp(),
     });
@@ -701,6 +724,22 @@ export async function fetchExamAnswerKeys(
       limit(LIMITS.MAX_QUESTIONS),
     );
     const snap = await getDocs(q);
+    const map: Record<string, AnswerKeyDoc> = {};
+    snap.docs.forEach((d) => {
+      map[d.id] = { id: d.id, ...(d.data() as Omit<AnswerKeyDoc, 'id'>) };
+    });
+    return map;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function fetchExamAnswerKeysForReview(
+  examId: string,
+): Promise<Record<string, AnswerKeyDoc>> {
+  const path = `exams/${examId}/answerKeys`;
+  try {
+    const snap = await getDocs(query(collection(db, path), limit(LIMITS.MAX_QUESTIONS)));
     const map: Record<string, AnswerKeyDoc> = {};
     snap.docs.forEach((d) => {
       map[d.id] = { id: d.id, ...(d.data() as Omit<AnswerKeyDoc, 'id'>) };

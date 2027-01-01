@@ -115,7 +115,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'ownerId', 'joinCode', 'roomSlug', 'title', 'description', 'durationMinutes', 'status',
           'shuffleQuestions', 'shuffleOptions', 'maxViolations',
-          'autoSubmitOnMaxViolations', 'requireFullscreen', 'resultsPublished',
+          'autoSubmitOnMaxViolations', 'requireFullscreen', 'resultsPublished', 'allowAnswerReview',
           'questionCount', 'maxStudents', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
@@ -131,6 +131,7 @@ service cloud.firestore {
         && data.autoSubmitOnMaxViolations is bool
         && data.requireFullscreen is bool
         && data.resultsPublished is bool
+        && (!('allowAnswerReview' in data) || data.allowAnswerReview is bool)
         && data.questionCount is number && data.questionCount >= 0 && data.questionCount <= 100
         && data.maxStudents is number && data.maxStudents >= 1 && data.maxStudents <= 100
         && data.createdAt is timestamp
@@ -336,7 +337,7 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'joinCode', 'roomSlug', 'title', 'description', 'durationMinutes', 'status',
           'shuffleQuestions', 'shuffleOptions', 'maxViolations',
-          'autoSubmitOnMaxViolations', 'requireFullscreen', 'resultsPublished',
+          'autoSubmitOnMaxViolations', 'requireFullscreen', 'resultsPublished', 'allowAnswerReview',
           'questionCount', 'maxStudents', 'updatedAt'
         ]);
       allow delete: if isVerified()
@@ -346,11 +347,17 @@ service cloud.firestore {
       // --- Subcollection: questions (no correct answers) ---
       match /questions/{questionId} {
         allow get: if isValidId(examId) && isValidId(questionId) && (
-          (examExists(examId) && (examDoc(examId).status == 'open' || (examDoc(examId).status == 'closed' && examDoc(examId).resultsPublished == true)))
+          (examExists(examId) && (
+            examDoc(examId).status == 'open'
+            || (examDoc(examId).resultsPublished == true && (examDoc(examId).status == 'closed' || ('allowAnswerReview' in examDoc(examId) && examDoc(examId).allowAnswerReview == true)))
+          ))
           || (isSignedIn() && existing().ownerId == request.auth.uid)
         );
         allow list: if (
-          (examExists(examId) && (examDoc(examId).status == 'open' || (examDoc(examId).status == 'closed' && examDoc(examId).resultsPublished == true)))
+          (examExists(examId) && (
+            examDoc(examId).status == 'open'
+            || (examDoc(examId).resultsPublished == true && (examDoc(examId).status == 'closed' || ('allowAnswerReview' in examDoc(examId) && examDoc(examId).allowAnswerReview == true)))
+          ))
           || (isSignedIn() && resource.data.ownerId == request.auth.uid)
         );
         allow create: if isVerified()
@@ -376,14 +383,16 @@ service cloud.firestore {
           && existing().ownerId == request.auth.uid;
       }
 
-      // --- Subcollection: answerKeys (instructor-only) ---
+      // --- Subcollection: answerKeys (instructor-only until released & review enabled) ---
       match /answerKeys/{questionId} {
-        allow get: if isSignedIn()
-          && isValidId(examId)
+        allow get: if isValidId(examId)
           && isValidId(questionId)
-          && existing().ownerId == request.auth.uid;
-        allow list: if isSignedIn()
-          && resource.data.ownerId == request.auth.uid;
+          && (
+            (isSignedIn() && existing().ownerId == request.auth.uid)
+            || (examExists(examId) && examDoc(examId).resultsPublished == true && 'allowAnswerReview' in examDoc(examId) && examDoc(examId).allowAnswerReview == true)
+          );
+        allow list: if (isSignedIn() && resource.data.ownerId == request.auth.uid)
+          || (examExists(examId) && examDoc(examId).resultsPublished == true && 'allowAnswerReview' in examDoc(examId) && examDoc(examId).allowAnswerReview == true);
         allow create: if isVerified()
           && isValidId(examId)
           && isValidId(questionId)

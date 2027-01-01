@@ -90,6 +90,9 @@
         "resultsPublished": {
           "type": "boolean"
         },
+        "allowAnswerReview": {
+          "type": "boolean"
+        },
         "questionCount": {
           "type": "number"
         },

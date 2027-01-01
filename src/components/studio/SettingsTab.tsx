@@ -29,6 +29,7 @@ export function SettingsTab({ exam, onRefresh, onDeleted }: SettingsTabProps) {
   );
   const [requireFullscreen, setRequireFullscreen] = useState(exam.requireFullscreen);
   const [resultsPublished, setResultsPublished] = useState(exam.resultsPublished);
+  const [allowAnswerReview, setAllowAnswerReview] = useState(Boolean(exam.allowAnswerReview));
 
   const [slugInput, setSlugInput] = useState(exam.roomSlug ?? '');
   const [savingSlug, setSavingSlug] = useState(false);
@@ -85,6 +86,7 @@ export function SettingsTab({ exam, onRefresh, onDeleted }: SettingsTabProps) {
         autoSubmitOnMaxViolations,
         requireFullscreen,
         resultsPublished,
+        allowAnswerReview,
       });
       await onRefresh();
       setSavedNotice(true);
@@ -328,7 +330,7 @@ export function SettingsTab({ exam, onRefresh, onDeleted }: SettingsTabProps) {
                 onChange={(e) => setStatus(e.target.value as ExamStatus)}
                 className="w-full px-3.5 py-2.5 text-sm border border-neutral-300 rounded-lg bg-white text-neutral-950"
               >
-                <option value="draft">Draft (hidden)</option>
+                <option value="draft">Locked (students cannot log in)</option>
                 <option value="open">Open (students can join)</option>
                 <option value="closed">Closed (no new entries)</option>
               </select>
@@ -443,6 +445,23 @@ export function SettingsTab({ exam, onRefresh, onDeleted }: SettingsTabProps) {
                 <p className="text-sm font-medium text-neutral-950">Publish graded scores to students</p>
                 <p className="text-xs text-neutral-500">
                   Allows students to view their final graded score on their submission receipt.
+                </p>
+              </div>
+            </label>
+
+            <label className="flex items-start gap-3 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={allowAnswerReview}
+                onChange={(e) => setAllowAnswerReview(e.target.checked)}
+                className="mt-0.5 h-4 w-4 accent-neutral-950 rounded"
+              />
+              <div>
+                <p className="text-sm font-medium text-neutral-950">
+                  Allow candidates to view &amp; download answers, correct keys, and marks after release
+                </p>
+                <p className="text-xs text-neutral-500">
+                  Once scores are graded and published, candidates can review their answers alongside the correct key and download their report (CSV or PDF print).
                 </p>
               </div>
             </label>
